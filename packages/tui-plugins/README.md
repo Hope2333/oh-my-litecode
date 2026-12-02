@@ -47,3 +47,41 @@ bun packages/tui-plugins/sync.ts --revert   # 从 .oml-orig 还原上游
 - **标题**：有会话标题时原样（OML 生成 `exp t64` / `gen t70←t64` / `tsk t5`）；标题为空时不再显示裸 agent 名，改为 `前缀 + 会话尾 4 位`（`omlDisplayTitle`）。
 - **时长**：只有真实起止（≥2s）才显示。上游对「扫描补出的完成条目」用 `now` 同时填 `startedAt/endedAt`，会显示 0.0Xs 假时长——已改为不显示。
 - **KV 隔离**：`oml_subagent_magazine` / `oml_cache_panel` 新前缀，旧 `*.session_data` 永不读取（幽灵会话修复）；只迁移用户偏好设置。
+
+## 全局多语言 / 本地化
+
+两个面板都是 OML 自维护分支，内置 **zh / en / ja / ko** 四语言。语言解析优先级：
+
+1. 插件自己的 KV 覆盖（`oml_subagent_magazine.lang` / `oml_cache_panel.lang`，由面板的 Language / Switch Language 命令写入）
+2. `~/.config/opencode/oml.json` 的 `language`（CLI `omo settings` 改一处，两个面板同时跟随；支持 `en-US` 这类带地区的值，取主语言）
+3. 系统 `Intl` locale
+4. 兜底 `en`
+
+helper 用 `process.getBuiltinModule("node:fs")` 读配置，不新增顶层 import；配置缺失/损坏静默回退，不影响面板启动。
+
+## 能改内置面板吗？能力边界与兼容
+
+**不能替换内置面板本体。** 宿主只开放具名 slot 扩展点（`@opencode-ai/plugin/dist/tui.d.ts` 的 `TuiHostSlotMap`）：
+
+| slot | 用途 |
+|---|---|
+| `app` / `app_bottom` | 全局覆盖层（顶/底） |
+| `home_logo` / `home_prompt` / `home_prompt_right` / `home_bottom` / `home_footer` | 首页各区域 |
+| `session_prompt` / `session_prompt_right` | 输入框上方/右侧 |
+| `sidebar_title` / `sidebar_content` / `sidebar_footer` | 会话侧栏（magazine/visual-cache 面板挂在 `sidebar_content`） |
+
+想放更多显示内容，走公开 API：
+
+- `api.route.register()`：注册整页自有面板（不挤占内置页面，`navigate` 进入）
+- `api.keymap.registerLayer()`：加带修饰键的快捷键层（不抢裸键）
+- `api.ui.dialog` / `DialogSelect` / `toast`：弹窗与提示
+- `api.theme` / `renderer`：主题色与宽度，禁止硬编码颜色
+
+**与其他 UI 插件兼容的硬规则**（OML fork 遵守，也建议新插件遵守）：
+
+1. 只碰公开 slot/API，不 monkey-patch 宿主内部对象；
+2. KV 前缀、命令 id、路由名全部命名空间化（`oml_*` / `oml.*`），不占用通用名；
+3. 不抢裸键；快捷键必须带修饰键或走 keymap layer；
+4. 主题色走 `ctx.theme`，宽度按 `renderer` 自适应，窄屏可折叠；
+5. slot 顺序留空档（magazine 60），面板可关、失败降级不影响其它插件；
+6. 不写别的插件的 KV（语言只读 `oml.json`，不反向改）。

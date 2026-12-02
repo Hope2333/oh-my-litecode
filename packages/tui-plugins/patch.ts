@@ -24,6 +24,30 @@ function replaceAll(src: string, from: string, to: string): { src: string; count
   return { src: src.split(from).join(to), count }
 }
 
+/**
+ * 全局语言：两个面板都跟随 `oml.json` 的 language（CLI `omo settings` 改一处即全局生效）。
+ * 优先级：插件自己的 KV 覆盖 > oml.json.language > 系统 Intl locale。
+ * 用 process.getBuiltinModule 取 node:fs/os，避免给 bundle 增加顶层 import。
+ */
+const OML_LANG_HELPER = `
+function omlGlobalLang() {
+  try {
+    var loader = typeof process !== "undefined" ? process.getBuiltinModule : void 0;
+    if (!loader) return void 0;
+    var fs = loader("node:fs");
+    var os = loader("node:os");
+    if (!fs || !os) return void 0;
+    var dir = typeof process !== "undefined" && process.env && process.env.OPENCODE_CONFIG_DIR ? process.env.OPENCODE_CONFIG_DIR : os.homedir() + "/.config/opencode";
+    var cfg = JSON.parse(fs.readFileSync(dir + "/oml.json", "utf8"));
+    var lang = cfg && typeof cfg.language === "string" ? cfg.language.trim().toLowerCase() : "";
+    if (lang === "") return void 0;
+    var base = lang.split(/[-_]/)[0];
+    if (base === "zh" || base === "en" || base === "ja" || base === "ko") return base;
+    return void 0;
+  } catch { return void 0; }
+}
+`
+
 const MAG_LEGACY_PREFIX = "subagent_magazine"
 const MAG_NEW_PREFIX = "oml_subagent_magazine"
 const VC_LEGACY_PREFIX = "cache_panel"
@@ -110,7 +134,23 @@ export function patchMagazine(input: string): PatchResult {
   src = r.src
   changes["mag.timeHide"] = r.count
 
-  // 5) fork 版本标记（toast），仅替换展示字符串，不动 id
+  // 5) 全局语言：跟随 oml.json 的 language（KV 覆盖优先，其次全局，最后系统 locale）
+  if (!src.includes("function omlGlobalLang")) {
+    r = replaceAll(src, "var LANGS = { zh: ZH_T, en: EN_T, ja: JA_T, ko: KO_T };", `var LANGS = { zh: ZH_T, en: EN_T, ja: JA_T, ko: KO_T };\n${OML_LANG_HELPER}`)
+    src = r.src
+    changes["mag.langHelper"] = r.count
+  } else {
+    changes["mag.langHelper"] = 0
+  }
+  r = replaceAll(
+    src,
+    "const initialLang = LANG_META.some((m) => m.code === stored) ? stored : detectLang();",
+    "const initialLang = LANG_META.some((m) => m.code === stored) ? stored : (omlGlobalLang() ?? detectLang());",
+  )
+  src = r.src
+  changes["mag.langGlobal"] = r.count
+
+  // 6) fork 版本标记（toast），仅替换展示字符串，不动 id
   r = replaceAll(src, "opencode-subagent-magazine v${PLUGIN_VERSION}", "OML fork · subagent-magazine v${PLUGIN_VERSION}")
   src = r.src
   changes["mag.versionToast"] = r.count
@@ -134,6 +174,22 @@ export function patchVisualCache(input: string): PatchResult {
   src = r.src
   changes["vc.sessionKey"] = r.count
 
+  // 全局语言：跟随 oml.json 的 language（KV 覆盖优先，其次全局，最后系统 locale）
+  if (!src.includes("function omlGlobalLang")) {
+    r = replaceAll(src, "var LANGS = { zh: ZH_T, en: EN_T, ja: JA_T, ko: KO_T };", `var LANGS = { zh: ZH_T, en: EN_T, ja: JA_T, ko: KO_T };\n${OML_LANG_HELPER}`)
+    src = r.src
+    changes["vc.langHelper"] = r.count
+  } else {
+    changes["vc.langHelper"] = 0
+  }
+  r = replaceAll(
+    src,
+    "var INIT_LANG = DEBUG_LANG !== void 0 && LANG_META.some((m) => m.code === DEBUG_LANG) ? DEBUG_LANG : detectLang();",
+    "var INIT_LANG = DEBUG_LANG !== void 0 && LANG_META.some((m) => m.code === DEBUG_LANG) ? DEBUG_LANG : (omlGlobalLang() ?? detectLang());",
+  )
+  src = r.src
+  changes["vc.langGlobal"] = r.count
+
   return { src, changes }
 }
 
@@ -150,10 +206,12 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
     if (!output.includes("function omlDisplayTitle")) problems.push("magazine 缺标题兜底 helper")
     if (output.includes("entry.title || entry.agent")) problems.push("magazine 仍有裸 agent 名兜底")
     if (output.includes("elapsed() >= 2e3 || entry.endedAt !== void 0")) problems.push("magazine 仍有假时长条件")
+    if (!output.includes("function omlGlobalLang")) problems.push("magazine 缺全局语言 helper")
   } else {
     if (output.includes(`"${VC_LEGACY_PREFIX}.session"`)) problems.push("visual-cache 仍有旧 session key")
     if (output.includes(`const KV_PREFIX = "${VC_LEGACY_PREFIX}";`)) problems.push("visual-cache 仍有旧前缀")
     if (!output.includes('id: "opencode-visual-cache"')) problems.push("visual-cache slot id 被改")
+    if (!output.includes("function omlGlobalLang")) problems.push("visual-cache 缺全局语言 helper")
   }
   return { ok: problems.length === 0, problems }
 }

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T05:06:30.018Z",
+  "generatedAt": "2026-12-02T05:51:52.972Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -181,9 +181,9 @@
     "packages/core/src/third.ts": "82149cc37d994f23",
     "packages/core/src/tokenfold/fold.test.ts": "38f408421a2696ba",
     "packages/core/src/tokenfold/fold.ts": "2c3d559f243635bc",
-    "packages/tui-plugins/README.md": "85cb170475f6c15c",
-    "packages/tui-plugins/patch.test.ts": "3a437873cc3bdcdb",
-    "packages/tui-plugins/patch.ts": "4220c6b0e81764b5",
+    "packages/tui-plugins/README.md": "28d6569fe9cfd7ef",
+    "packages/tui-plugins/patch.test.ts": "1958518a9e1a93c9",
+    "packages/tui-plugins/patch.ts": "c783879d8c3eec8d",
     "packages/tui-plugins/subagent-magazine/LICENSE": "6c252d7eda463e6e",
     "packages/tui-plugins/subagent-magazine/bundle/tui.js": "7b76fee2b9810886",
     "packages/tui-plugins/subagent-magazine/meta.json": "663a31ad9c1e6c6f",
