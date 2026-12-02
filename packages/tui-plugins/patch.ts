@@ -29,6 +29,24 @@ const MAG_NEW_PREFIX = "oml_subagent_magazine"
 const VC_LEGACY_PREFIX = "cache_panel"
 const VC_NEW_PREFIX = "oml_cache_panel"
 
+/**
+ * 面板显示名的兜底：上游在 title 为空时直接显示 agent 名（explore/general…），
+ * 一列同名无法区分。这里改成「3 字母前缀 + 会话尾 4 位」，与 OML 会话标题
+ * `exp t64` / `gen t70←t64` 同构；有 title 时原样返回（OML 标题优先）。
+ */
+const MAG_TITLE_HELPER = `
+function omlDisplayTitle(e) {
+  var t = e && e.title ? String(e.title) : "";
+  if (t !== "") return t;
+  var a = e && e.agent ? String(e.agent) : "tsk";
+  var map = { explore: "exp", general: "gen", task: "tsk", "sisyphus-junior": "tsk", oracle: "orc", momus: "mom", librarian: "lib", prometheus: "pro", atlas: "atl", build: "bld", plan: "pln", sisyphus: "sis" };
+  var p = map[a] || a.slice(0, 3);
+  var raw = e && (e.sessionId || e.id) ? String(e.sessionId || e.id) : "";
+  var short = raw.replace(/^sub:/, "").replace(/^tool:/, "").replace(/[^a-zA-Z0-9]/g, "").slice(-4);
+  return short !== "" ? p + " " + short : p;
+}
+`
+
 /** 迁移块：只拷贝用户偏好键，显式排除 session_data。 */
 const MAG_MIGRATION = `
   // ---- OML fork: 仅迁移用户设置，绝不迁 session_data（幽灵会话残留源）----
@@ -70,7 +88,29 @@ export function patchMagazine(input: string): PatchResult {
     changes["mag.migration"] = 0
   }
 
-  // 4) fork 版本标记（toast），仅替换展示字符串，不动 id
+  // 3) 显示名兜底：title 为空时不再显示裸 agent 名，改「前缀 + 短 id」。
+  //    有 title 时原样（OML 的 exp t64 / gen t70←t64 直接生效）。
+  if (!src.includes("function omlDisplayTitle")) {
+    r = replaceAll(src, `var KV_PREFIX = "${MAG_NEW_PREFIX}";`, `var KV_PREFIX = "${MAG_NEW_PREFIX}";\n${MAG_TITLE_HELPER}`)
+    src = r.src
+    changes["mag.titleHelper"] = r.count
+  } else {
+    changes["mag.titleHelper"] = 0
+  }
+  r = replaceAll(src, "entry.title || entry.agent", "omlDisplayTitle(entry)")
+  src = r.src
+  changes["mag.titleFallback"] = r.count
+  r = replaceAll(src, 'child.title ?? child.agent ?? ""', "omlDisplayTitle(child)")
+  src = r.src
+  changes["mag.childTitleFallback"] = r.count
+
+  // 4) 执行时间对齐：上游对「扫描补出的完成条目」用 now 同时填 startedAt/endedAt，
+  //    于是所有条目都显示 0.0Xs 假时长。无真实起止就不显示时长。
+  r = replaceAll(src, "elapsed() >= 2e3 || entry.endedAt !== void 0", "elapsed() >= 2e3")
+  src = r.src
+  changes["mag.timeHide"] = r.count
+
+  // 5) fork 版本标记（toast），仅替换展示字符串，不动 id
   r = replaceAll(src, "opencode-subagent-magazine v${PLUGIN_VERSION}", "OML fork · subagent-magazine v${PLUGIN_VERSION}")
   src = r.src
   changes["mag.versionToast"] = r.count
@@ -107,6 +147,9 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
     if (!output.includes(".session_data")) problems.push("magazine session_data 读写路径丢失（防幽灵闸失效）")
     if (!output.includes('id: "opencode-subagent-magazine"')) problems.push("magazine slot id 被改（会破坏 loader）")
     if (!output.includes("clearedIds")) problems.push("magazine clearedIds 防幽灵逻辑丢失")
+    if (!output.includes("function omlDisplayTitle")) problems.push("magazine 缺标题兜底 helper")
+    if (output.includes("entry.title || entry.agent")) problems.push("magazine 仍有裸 agent 名兜底")
+    if (output.includes("elapsed() >= 2e3 || entry.endedAt !== void 0")) problems.push("magazine 仍有假时长条件")
   } else {
     if (output.includes(`"${VC_LEGACY_PREFIX}.session"`)) problems.push("visual-cache 仍有旧 session key")
     if (output.includes(`const KV_PREFIX = "${VC_LEGACY_PREFIX}";`)) problems.push("visual-cache 仍有旧前缀")
@@ -116,6 +159,6 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
 }
 
 export const PATCH_META = {
-  magazine: { legacyPrefix: MAG_LEGACY_PREFIX, newPrefix: MAG_NEW_PREFIX, upstreamVersion: "1.5.2", npm: "opencode-subagent-magazine" },
-  "visual-cache": { legacyPrefix: VC_LEGACY_PREFIX, newPrefix: VC_NEW_PREFIX, upstreamVersion: "1.6.2", npm: "opencode-visual-cache" },
+  magazine: { legacyPrefix: MAG_LEGACY_PREFIX, newPrefix: MAG_NEW_PREFIX, upstreamVersion: "1.7.4", npm: "opencode-subagent-magazine" },
+  "visual-cache": { legacyPrefix: VC_LEGACY_PREFIX, newPrefix: VC_NEW_PREFIX, upstreamVersion: "1.7.5", npm: "opencode-visual-cache" },
 } as const

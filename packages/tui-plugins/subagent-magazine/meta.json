@@ -1,7 +1,7 @@
 {
   "name": "opencode-subagent-magazine",
   "slotId": "opencode-subagent-magazine",
-  "upstreamVersion": "1.5.2",
+  "upstreamVersion": "1.7.4",
   "license": "MIT",
   "kind": "tui",
   "fork": {
@@ -10,6 +10,6 @@
     "patch": "../patch.ts:patchMagazine",
     "note": "KV 前缀隔离修幽灵会话；仅迁移用户设置不迁 session_data；clearedIds 保留；running 版无 dbSync"
   },
-  "source": "opencode-subagent-magazine@1.5.2 (MIT, github.com/Hotakus), prebuilt dist/tui.js",
+  "source": "opencode-subagent-magazine@1.7.4 (MIT, github.com/Hotakus), prebuilt dist/tui.js",
   "modified": true
 }

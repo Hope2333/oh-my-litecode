@@ -309,12 +309,33 @@ function inheritedChannel(store: TaskStore, task: TaskRecord): string | undefine
   return undefined
 }
 
-/** 会话标题：隶属链永远前置并保留（侧重），自定义名只替换描述段。
- *  形如 `omo t1←t5 · 出海报`。缺省也总是有名字，不会让会话裸奔进列表。 */
+/** 代理名 → 3 字母短前缀：会话列表里一眼区分 explore/general/任务。 */
+const AGENT_PREFIX: Record<string, string> = {
+  explore: "exp",
+  general: "gen",
+  "sisyphus-junior": "tsk",
+  oracle: "orc",
+  momus: "mom",
+  librarian: "lib",
+  prometheus: "pro",
+  atlas: "atl",
+  build: "bld",
+  plan: "pln",
+  sisyphus: "sis",
+}
+
+function agentPrefix(agent?: string): string {
+  if (agent === undefined || agent === "") return "tsk"
+  return AGENT_PREFIX[agent] ?? agent.slice(0, 3)
+}
+
+/** 会话标题：短前缀 + 任务 id，隶属链保留（嵌套形如 `gen t70←t64`）。
+ *  自定义名追加在 ` · ` 后；缺省也总有名字，不会让会话裸奔进列表。 */
 function sessionTitleOf(store: TaskStore, task: TaskRecord, custom?: string): string {
   const aff = affiliationOf(store, task)
-  const label = custom !== undefined && custom.trim() !== "" ? custom.trim() : task.description.slice(0, 40)
-  return `omo ${aff} · ${label}`
+  const base = `${agentPrefix(task.agent)} ${aff}`
+  const label = custom !== undefined && custom.trim() !== "" ? custom.trim() : ""
+  return label === "" ? base : `${base} · ${label}`
 }
 
 /** 让每个子会话知道自己的任务 id、隶属链与会话标题，再派任务时能带上 parentId（深度才真的可约束）。

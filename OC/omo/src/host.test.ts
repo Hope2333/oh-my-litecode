@@ -463,8 +463,7 @@ describe("createHostCore", () => {
     expect(client.createdMeta.length).toBe(1)
     const meta = client.createdMeta[0]!
     expect(meta.parentID).toBe("ses_main_caller") // 树状嵌套：子会话挂在调用方会话下
-    expect(meta.title).toContain("omo t1")          // 有名字，不裸奔
-    expect(meta.title).toContain("TODO")            // 含描述
+    expect(meta.title).toBe("tsk t1")               // 短名：前缀 + 任务 id，不裸奔
     // 子会话自己的系统提示里能看到身份
     const sid = client.created[0]!
     const out = { system: [] as string[] }
@@ -483,9 +482,9 @@ describe("createHostCore", () => {
       toolCtx(),
     )
     const meta = client.createdMeta[0]!
-    expect(meta.title).toContain("omo t1")
+    expect(meta.title).toContain("tsk t1")
     expect(meta.title).toContain("我的自定义名")
-    expect(meta.title.indexOf("omo t1")).toBeLessThan(meta.title.indexOf("我的自定义名")) // 隶属链前置侧重
+    expect(meta.title.indexOf("tsk t1")).toBeLessThan(meta.title.indexOf("我的自定义名")) // 隶属链前置侧重
   })
 
   test("resume 可选改名：带 title 时对已有子会话调 session.update", async () => {

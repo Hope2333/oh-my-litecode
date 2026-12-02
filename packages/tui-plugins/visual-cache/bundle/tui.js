@@ -1,19 +1,13 @@
 // src/index.tsx
-import { createComponent as _$createComponent } from "@opentui/solid";
-import { effect as _$effect } from "@opentui/solid";
-import { createTextNode as _$createTextNode } from "@opentui/solid";
-import { insertNode as _$insertNode } from "@opentui/solid";
-import { insert as _$insert } from "@opentui/solid";
-import { setProp as _$setProp } from "@opentui/solid";
-import { use as _$use } from "@opentui/solid";
-import { spread as _$spread } from "@opentui/solid";
-import { mergeProps as _$mergeProps } from "@opentui/solid";
-import { memo as _$memo } from "@opentui/solid";
-import { createElement as _$createElement } from "@opentui/solid";
-import { createMemo, createSignal, createEffect, onMount, onCleanup, Show, For, untrack } from "solid-js";
-
-// src/_version.ts
-var PLUGIN_VERSION = "1.6.2";
+import { createTextNode as _$createTextNode2 } from "@opentui/solid";
+import { memo as _$memo2 } from "@opentui/solid";
+import { effect as _$effect2 } from "@opentui/solid";
+import { insertNode as _$insertNode2 } from "@opentui/solid";
+import { createComponent as _$createComponent2 } from "@opentui/solid";
+import { insert as _$insert2 } from "@opentui/solid";
+import { setProp as _$setProp2 } from "@opentui/solid";
+import { createElement as _$createElement2 } from "@opentui/solid";
+import { createMemo as createMemo2, createSignal as createSignal2, createEffect as createEffect2, onMount as onMount2, onCleanup as onCleanup2, Show as Show2, For, untrack as untrack2 } from "solid-js";
 
 // src/balance-providers.ts
 var BalanceError = class extends Error {
@@ -101,7 +95,221 @@ var moonshotProvider = {
     return [{ currency: "CNY", total: String(balance) }];
   }
 };
-var balanceProviders = [deepseekProvider, siliconflowProvider, openrouterProvider, moonshotProvider];
+var hyperProvider = {
+  id: "hyper",
+  name: "Charm Hyper",
+  keyPlaceholder: "sk-hyper-...",
+  async fetchBalance(apiKey, signal) {
+    const res = await fetch("https://hyper.charm.land/v1/credits", {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal
+    });
+    if (!res.ok) {
+      if (res.status === 401) throw new BalanceError("401");
+      if (res.status === 403) throw new BalanceError("403");
+      throw new BalanceError(String(res.status));
+    }
+    const json = await res.json();
+    const balance = json.balance;
+    if (typeof balance === "undefined" || balance === null) throw new BalanceError("EMPTY");
+    const usd = (Number(balance) * 0.05).toFixed(2);
+    return [{ currency: "USD", total: usd }];
+  }
+};
+function decodeJwtPayload(token) {
+  try {
+    const encoded = token.split(".")[1];
+    if (!encoded || typeof atob !== "function") return void 0;
+    const binary = atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return void 0;
+  }
+}
+function getChatGPTAccountId(token) {
+  const payload = decodeJwtPayload(token);
+  const auth = payload?.["https://api.openai.com/auth"];
+  if (auth && typeof auth === "object") {
+    const accountId2 = auth.chatgpt_account_id;
+    if (typeof accountId2 === "string" && accountId2) return accountId2;
+  }
+  const accountId = payload?.chatgpt_account_id;
+  return typeof accountId === "string" && accountId ? accountId : void 0;
+}
+function asRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+function asFiniteNumber(value) {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(number) ? number : void 0;
+}
+function clampPercent(value) {
+  return Math.max(0, Math.min(100, value));
+}
+function formatPercent(value) {
+  return Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1);
+}
+function formatCreditAmount(value) {
+  if (Number.isInteger(value)) return String(value);
+  return value.toFixed(2).replace(/\.?0+$/, "");
+}
+function getPercentages(snapshot) {
+  const explicitUsed = asFiniteNumber(snapshot.used_percent);
+  const explicitRemaining = asFiniteNumber(snapshot.remaining_percent);
+  if (explicitUsed !== void 0 || explicitRemaining !== void 0) {
+    const used = clampPercent(explicitUsed ?? 100 - explicitRemaining);
+    const remaining = clampPercent(explicitRemaining ?? 100 - used);
+    return { used, remaining };
+  }
+  const limit = asFiniteNumber(snapshot.limit);
+  const usedAmount = asFiniteNumber(snapshot.used);
+  const remainingAmount = asFiniteNumber(snapshot.remaining);
+  if (limit !== void 0 && limit > 0 && (usedAmount !== void 0 || remainingAmount !== void 0)) {
+    const used = usedAmount !== void 0 ? usedAmount / limit * 100 : 100 - remainingAmount / limit * 100;
+    const remaining = remainingAmount !== void 0 ? remainingAmount / limit * 100 : 100 - used;
+    return { used: clampPercent(used), remaining: clampPercent(remaining) };
+  }
+  const amountTotal = (usedAmount ?? 0) + (remainingAmount ?? 0);
+  if (amountTotal > 0 && (usedAmount !== void 0 || remainingAmount !== void 0)) {
+    const used = usedAmount !== void 0 ? usedAmount / amountTotal * 100 : 0;
+    return { used: clampPercent(used), remaining: clampPercent(100 - used) };
+  }
+  return void 0;
+}
+function getRateWindows(rateLimit) {
+  const record = asRecord(rateLimit);
+  if (!record) return [];
+  return Object.entries(record).map(([name, value], order) => {
+    const data = asRecord(value);
+    if (!data) return void 0;
+    const normalizedName = name.toLowerCase();
+    if (normalizedName.includes("individual")) return void 0;
+    const windowSeconds = asFiniteNumber(data.limit_window_seconds);
+    const looksLikeWindow = normalizedName.includes("window") || windowSeconds !== void 0 || "used_percent" in data || "remaining_percent" in data;
+    if (!looksLikeWindow) return void 0;
+    return { data, windowSeconds, order };
+  }).filter((window) => window !== void 0).sort((a, b) => (a.windowSeconds ?? Number.MAX_SAFE_INTEGER) - (b.windowSeconds ?? Number.MAX_SAFE_INTEGER) || a.order - b.order);
+}
+function getResetAfterSeconds(snapshot, nowMs) {
+  const relative = asFiniteNumber(snapshot.reset_after_seconds);
+  if (relative !== void 0) return Math.max(0, Math.round(relative));
+  for (const key of ["reset_at", "resets_at", "resetAt", "resetsAt"]) {
+    const timestamp = asFiniteNumber(snapshot[key]);
+    if (timestamp === void 0) continue;
+    const timestampSeconds = timestamp > 1e12 ? timestamp / 1e3 : timestamp;
+    return Math.max(0, Math.round(timestampSeconds - nowMs / 1e3));
+  }
+  return void 0;
+}
+function appendQuotaDetails(details, percentages, windowSeconds) {
+  const scope = windowSeconds === void 0 ? {} : { windowSeconds };
+  details.push({ key: "used", value: `${formatPercent(percentages.used)}%`, ...scope });
+  details.push({ key: "remaining", value: `${formatPercent(percentages.remaining)}%`, ...scope });
+}
+function parseOpenAIUsage(raw, nowMs = Date.now()) {
+  const json = asRecord(raw);
+  if (!json) throw new BalanceError("EMPTY");
+  const details = [];
+  if (typeof json.plan_type === "string" && json.plan_type) {
+    details.push({ key: "plan", value: json.plan_type.toUpperCase() });
+  }
+  const rateLimit = asRecord(json.rate_limit);
+  const remainingValues = [];
+  let hasRateQuota = false;
+  for (const window of getRateWindows(rateLimit)) {
+    const percentages = getPercentages(window.data);
+    if (percentages) {
+      appendQuotaDetails(details, percentages, window.windowSeconds);
+      remainingValues.push(percentages.remaining);
+      hasRateQuota = true;
+    }
+    const resetAfter = getResetAfterSeconds(window.data, nowMs);
+    if (resetAfter !== void 0) {
+      details.push({
+        key: "reset",
+        value: String(resetAfter),
+        ...window.windowSeconds === void 0 ? {} : { windowSeconds: window.windowSeconds }
+      });
+    }
+  }
+  const spendControl = asRecord(asRecord(json.spend_control)?.individual_limit);
+  const individualLimit = asRecord(json.individual_limit) ?? asRecord(rateLimit?.individual_limit) ?? spendControl;
+  const individualPercentages = individualLimit ? getPercentages(individualLimit) : void 0;
+  if (individualPercentages) {
+    remainingValues.push(individualPercentages.remaining);
+    if (!hasRateQuota) appendQuotaDetails(details, individualPercentages);
+  }
+  if (individualLimit) {
+    const resetAfter = getResetAfterSeconds(individualLimit, nowMs);
+    if (resetAfter !== void 0) details.push({ key: "reset", value: String(resetAfter) });
+  }
+  const codeReviewWindow = asRecord(asRecord(json.code_review_rate_limit)?.primary_window);
+  const codeReviewUsed = asFiniteNumber(codeReviewWindow?.used_percent);
+  if (codeReviewUsed !== void 0) {
+    details.push({ key: "codeReview", value: `${formatPercent(clampPercent(100 - codeReviewUsed))}%` });
+  }
+  const credits = asRecord(json.credits);
+  let hasCreditDetail = false;
+  if (credits?.unlimited === true) {
+    details.push({ key: "credits", value: "unlimited" });
+    hasCreditDetail = true;
+  } else {
+    const creditBalance = asFiniteNumber(credits?.balance);
+    if (creditBalance !== void 0) {
+      details.push({ key: "credits", value: `$${creditBalance.toFixed(2)}` });
+      hasCreditDetail = true;
+    } else if (individualLimit) {
+      const remaining = asFiniteNumber(individualLimit.remaining);
+      const limit = asFiniteNumber(individualLimit.limit);
+      const amounts = [remaining, limit].filter((value) => value !== void 0);
+      if (amounts.length > 0) {
+        details.push({ key: "credits", value: amounts.map(formatCreditAmount).join(" / ") });
+        hasCreditDetail = true;
+      }
+    }
+  }
+  const resetCredits = asFiniteNumber(asRecord(json.rate_limit_reset_credits)?.available_count);
+  if (resetCredits !== void 0) details.push({ key: "resetCredits", value: String(resetCredits) });
+  if (details.length === 0 || !hasRateQuota && !individualPercentages && !hasCreditDetail && resetCredits === void 0) {
+    throw new BalanceError("EMPTY");
+  }
+  const summaryRemaining = remainingValues.length > 0 ? Math.min(...remainingValues) : void 0;
+  const summary = summaryRemaining === void 0 ? void 0 : formatPercent(summaryRemaining);
+  return [{
+    currency: "CODEX",
+    total: summary === void 0 ? "0" : `${summary}%`,
+    display: summary === void 0 ? "Codex" : `Codex ${summary}%`,
+    details
+  }];
+}
+var openaiProvider = {
+  id: "openai",
+  name: "OpenAI Codex",
+  keyPlaceholder: "OAuth access token (eyJ...)",
+  async fetchBalance(accessToken, signal) {
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: "application/json",
+      Referer: "https://chatgpt.com/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/147.0.0.0 Safari/537.36",
+      "OpenAI-Beta": "codex-1",
+      "oai-language": "zh-CN",
+      originator: "Codex Desktop"
+    };
+    const accountId = getChatGPTAccountId(accessToken);
+    if (accountId) headers["ChatGPT-Account-Id"] = accountId;
+    const res = await fetch("https://chatgpt.com/backend-api/wham/usage", { headers, signal });
+    if (!res.ok) {
+      if (res.status === 401) throw new BalanceError("401");
+      if (res.status === 403) throw new BalanceError("403");
+      throw new BalanceError(String(res.status));
+    }
+    const json = await res.json();
+    return parseOpenAIUsage(json);
+  }
+};
+var balanceProviders = [deepseekProvider, siliconflowProvider, openrouterProvider, moonshotProvider, hyperProvider, openaiProvider];
 function getBalanceProvider(id) {
   return balanceProviders.find((p) => p.id === id) ?? balanceProviders[0] ?? deepseekProvider;
 }
@@ -157,6 +365,19 @@ var ZH_T = {
   balErrEmpty: "\u672A\u83B7\u53D6\u5230\u4F59\u989D\u6570\u636E",
   balErrTimeout: "\u67E5\u8BE2\u8D85\u65F6",
   balUnsupported: "\u5F53\u524D\u63D0\u4F9B\u5546\u4E0D\u652F\u6301\u4F59\u989D\u67E5\u8BE2",
+  balDetailPlan: "\u5957\u9910",
+  balDetailUsed: "\u5DF2\u7528",
+  balDetailRemaining: "\u5269\u4F59",
+  balDetailWindow: "\u5468\u671F",
+  balDetailReset: "\u91CD\u7F6E",
+  balDetailCodeReview: "Code Review",
+  balDetailCredits: "Credits",
+  balDetailResetCredits: "\u91CD\u7F6E\u6B21\u6570",
+  balUnlimited: "\u65E0\u9650",
+  balDay: "\u5929",
+  balHour: "\u5C0F\u65F6",
+  balMinute: "\u5206\u949F",
+  balResetSoon: "\u5373\u5C06\u91CD\u7F6E",
   barHit: "\u547D\u4E2D\u7387",
   barBal: "\u4F59\u989D",
   barTok: "Tokens",
@@ -176,6 +397,8 @@ var ZH_T = {
   borderHidden: "\u9762\u677F\u8FB9\u6846 \u5DF2\u9690\u85CF",
   sectionShown: "{s} \u5DF2\u663E\u793A",
   sectionHidden: "{s} \u5DF2\u9690\u85CF",
+  bottomRestartOn: "\u5E95\u90E8\u72B6\u6001\u680F\u5DF2\u5F00\u542F\uFF0C\u91CD\u542F TUI \u540E\u751F\u6548",
+  bottomRestartOff: "\u5E95\u90E8\u72B6\u6001\u680F\u5DF2\u5173\u95ED\uFF0C\u91CD\u542F TUI \u540E\u751F\u6548",
   langSwitched: "\u8BED\u8A00\u5DF2\u5207\u6362\u4E3A\u4E2D\u6587",
   autoSwitchOn: "\u81EA\u52A8\u5207\u6362\u4F59\u989D\u63D0\u4F9B\u5546: \u5F00",
   autoSwitchOff: "\u81EA\u52A8\u5207\u6362\u4F59\u989D\u63D0\u4F9B\u5546: \u5173",
@@ -238,6 +461,19 @@ var EN_T = {
   balErrEmpty: "No balance data",
   balErrTimeout: "Request timed out",
   balUnsupported: "Balance query unsupported",
+  balDetailPlan: "Plan",
+  balDetailUsed: "Used",
+  balDetailRemaining: "Remaining",
+  balDetailWindow: "Window",
+  balDetailReset: "Reset",
+  balDetailCodeReview: "Code Review",
+  balDetailCredits: "Credits",
+  balDetailResetCredits: "Reset credits",
+  balUnlimited: "Unlimited",
+  balDay: "d",
+  balHour: "h",
+  balMinute: "m",
+  balResetSoon: "soon",
   barHit: "Hit",
   barBal: "Balance",
   barTok: "Tokens",
@@ -257,6 +493,8 @@ var EN_T = {
   borderHidden: "Panel border hidden",
   sectionShown: "{s} section shown",
   sectionHidden: "{s} section hidden",
+  bottomRestartOn: "Bottom bar enabled; restart the TUI to apply",
+  bottomRestartOff: "Bottom bar disabled; restart the TUI to apply",
   langSwitched: "Switched to English",
   autoSwitchOn: "Auto-switch balance provider: ON",
   autoSwitchOff: "Auto-switch balance provider: OFF",
@@ -319,6 +557,19 @@ var JA_T = {
   balErrEmpty: "\u6B8B\u9AD8\u30C7\u30FC\u30BF\u306A\u3057",
   balErrTimeout: "\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8",
   balUnsupported: "\u3053\u306E\u30D7\u30ED\u30D0\u30A4\u30C0\u306F\u6B8B\u9AD8\u7167\u4F1A\u975E\u5BFE\u5FDC",
+  balDetailPlan: "\u30D7\u30E9\u30F3",
+  balDetailUsed: "\u4F7F\u7528\u6E08\u307F",
+  balDetailRemaining: "\u6B8B\u308A",
+  balDetailWindow: "\u671F\u9593",
+  balDetailReset: "\u30EA\u30BB\u30C3\u30C8",
+  balDetailCodeReview: "Code Review",
+  balDetailCredits: "Credits",
+  balDetailResetCredits: "\u30EA\u30BB\u30C3\u30C8\u56DE\u6570",
+  balUnlimited: "\u7121\u5236\u9650",
+  balDay: "\u65E5",
+  balHour: "\u6642\u9593",
+  balMinute: "\u5206",
+  balResetSoon: "\u307E\u3082\u306A\u304F",
   barHit: "\u30D2\u30C3\u30C8\u7387",
   barBal: "\u6B8B\u9AD8",
   barTok: "Tokens",
@@ -338,6 +589,8 @@ var JA_T = {
   borderHidden: "\u30D1\u30CD\u30EB\u67A0\u7DDA \u975E\u8868\u793A",
   sectionShown: "{s} \u8868\u793A",
   sectionHidden: "{s} \u975E\u8868\u793A",
+  bottomRestartOn: "\u4E0B\u90E8\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u3092\u6709\u52B9\u5316\u3057\u307E\u3057\u305F\u3002TUI \u518D\u8D77\u52D5\u5F8C\u306B\u53CD\u6620\u3055\u308C\u307E\u3059",
+  bottomRestartOff: "\u4E0B\u90E8\u30B9\u30C6\u30FC\u30BF\u30B9\u30D0\u30FC\u3092\u7121\u52B9\u5316\u3057\u307E\u3057\u305F\u3002TUI \u518D\u8D77\u52D5\u5F8C\u306B\u53CD\u6620\u3055\u308C\u307E\u3059",
   langSwitched: "\u65E5\u672C\u8A9E\u306B\u5207\u308A\u66FF\u3048\u307E\u3057\u305F",
   autoSwitchOn: "\u6B8B\u9AD8\u30D7\u30ED\u30D0\u30A4\u30C0\u81EA\u52D5\u5207\u66FF: \u30AA\u30F3",
   autoSwitchOff: "\u6B8B\u9AD8\u30D7\u30ED\u30D0\u30A4\u30C0\u81EA\u52D5\u5207\u66FF: \u30AA\u30D5",
@@ -400,6 +653,19 @@ var KO_T = {
   balErrEmpty: "\uC794\uC561 \uB370\uC774\uD130 \uC5C6\uC74C",
   balErrTimeout: "\uC2DC\uAC04 \uCD08\uACFC",
   balUnsupported: "\uC774 \uD504\uB85C\uBC14\uC774\uB354\uB294 \uC794\uC561 \uC870\uD68C \uBBF8\uC9C0\uC6D0",
+  balDetailPlan: "\uD50C\uB79C",
+  balDetailUsed: "\uC0AC\uC6A9",
+  balDetailRemaining: "\uC794\uC5EC",
+  balDetailWindow: "\uC8FC\uAE30",
+  balDetailReset: "\uC7AC\uC124\uC815",
+  balDetailCodeReview: "Code Review",
+  balDetailCredits: "Credits",
+  balDetailResetCredits: "\uC7AC\uC124\uC815 \uD69F\uC218",
+  balUnlimited: "\uBB34\uC81C\uD55C",
+  balDay: "\uC77C",
+  balHour: "\uC2DC\uAC04",
+  balMinute: "\uBD84",
+  balResetSoon: "\uACE7 \uC7AC\uC124\uC815",
   barHit: "\uD788\uD2B8\uC728",
   barBal: "\uC794\uC561",
   barTok: "Tokens",
@@ -419,6 +685,8 @@ var KO_T = {
   borderHidden: "\uD328\uB110 \uD14C\uB450\uB9AC \uC228\uAE40",
   sectionShown: "{s} \uD45C\uC2DC",
   sectionHidden: "{s} \uC228\uAE40",
+  bottomRestartOn: "\uD558\uB2E8 \uC0C1\uD0DC\uBC14\uB97C \uCF30\uC2B5\uB2C8\uB2E4. TUI \uC7AC\uC2DC\uC791 \uD6C4 \uC801\uC6A9\uB429\uB2C8\uB2E4",
+  bottomRestartOff: "\uD558\uB2E8 \uC0C1\uD0DC\uBC14\uB97C \uAED0\uC2B5\uB2C8\uB2E4. TUI \uC7AC\uC2DC\uC791 \uD6C4 \uC801\uC6A9\uB429\uB2C8\uB2E4",
   langSwitched: "\uD55C\uAD6D\uC5B4\uB85C \uC804\uD658\uD588\uC2B5\uB2C8\uB2E4",
   autoSwitchOn: "\uC794\uC561 \uD504\uB85C\uBC14\uC774\uB354 \uC790\uB3D9 \uC804\uD658: \uCF1C\uC9D0",
   autoSwitchOff: "\uC794\uC561 \uD504\uB85C\uBC14\uC774\uB354 \uC790\uB3D9 \uC804\uD658: \uAEBC\uC9D0",
@@ -471,49 +739,7 @@ function detectLang() {
   }
 }
 
-// src/index.tsx
-function charColumns(c) {
-  const code = c.codePointAt(0) ?? 0;
-  if (code < 32) return 0;
-  if (code < 127) return 1;
-  if (code < 160) return 0;
-  if (code >= 4352 && code <= 4447 || // Hangul Jamo
-  code >= 11904 && code <= 42191 || // CJK Radicals … Yi
-  code >= 44032 && code <= 55203 || // Hangul
-  code >= 63744 && code <= 64255 || // CJK Compat
-  code >= 65040 && code <= 65135 || // Vertical / Compat
-  code >= 65281 && code <= 65376 || // Fullwidth
-  code >= 65504 && code <= 65510 || // Fullwidth signs
-  code >= 127744 && code <= 128591 || // Misc Symbols (emoji)
-  code >= 131072 && code <= 262141)
-    return 2;
-  return 1;
-}
-function visualWidth(s) {
-  let w = 0;
-  for (const c of s) w += charColumns(c);
-  return w;
-}
-function visualPadEnd(s, cols) {
-  const pad = cols - visualWidth(s);
-  return pad > 0 ? s + " ".repeat(pad) : s;
-}
-function truncateVisual(s, maxCols) {
-  if (visualWidth(s) <= maxCols) return s;
-  let result = "", w = 0;
-  for (const c of s) {
-    const cw = charColumns(c);
-    if (w + cw > maxCols - 1) {
-      result += "\u2026";
-      break;
-    }
-    result += c;
-    w += cw;
-  }
-  return result;
-}
-var DEBUG_LANG = typeof process !== "undefined" ? process.env?.CACHE_TUI_LANG : void 0;
-var INIT_LANG = DEBUG_LANG !== void 0 && LANG_META.some((m) => m.code === DEBUG_LANG) ? DEBUG_LANG : detectLang();
+// src/core/color.ts
 function rgb(raw) {
   if (typeof raw === "string" && raw.startsWith("#")) {
     const h = raw.slice(1);
@@ -584,6 +810,48 @@ var FALLBACK = {
   border: "#6B6B63"
 };
 var MAX_SAT = 0.28;
+
+// src/core/format.ts
+function charColumns(c) {
+  const code = c.codePointAt(0) ?? 0;
+  if (code < 32) return 0;
+  if (code < 127) return 1;
+  if (code < 160) return 0;
+  if (code >= 4352 && code <= 4447 || // Hangul Jamo
+  code >= 11904 && code <= 42191 || // CJK Radicals … Yi
+  code >= 44032 && code <= 55203 || // Hangul
+  code >= 63744 && code <= 64255 || // CJK Compat
+  code >= 65040 && code <= 65135 || // Vertical / Compat
+  code >= 65281 && code <= 65376 || // Fullwidth
+  code >= 65504 && code <= 65510 || // Fullwidth signs
+  code >= 127744 && code <= 128591 || // Misc Symbols (emoji)
+  code >= 131072 && code <= 262141)
+    return 2;
+  return 1;
+}
+function visualWidth(s) {
+  let w = 0;
+  for (const c of s) w += charColumns(c);
+  return w;
+}
+function visualPadEnd(s, cols) {
+  const pad = cols - visualWidth(s);
+  return pad > 0 ? s + " ".repeat(pad) : s;
+}
+function truncateVisual(s, maxCols) {
+  if (visualWidth(s) <= maxCols) return s;
+  let result = "", w = 0;
+  for (const c of s) {
+    const cw = charColumns(c);
+    if (w + cw > maxCols - 1) {
+      result += "\u2026";
+      break;
+    }
+    result += c;
+    w += cw;
+  }
+  return result;
+}
 function progressBar(percent, width) {
   const clamped = Math.max(0, Math.min(100, percent));
   const filled = Math.round(clamped / 100 * width);
@@ -604,6 +872,58 @@ function fmtCost(n, symbol = "$", rate = 1) {
   if (v >= 0.01) return symbol + v.toFixed(3);
   return symbol + v.toFixed(4);
 }
+function fmtCompact(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+  return String(Math.round(n));
+}
+function formatBalanceAmount(total) {
+  const n = parseFloat(total);
+  if (!Number.isFinite(n)) return total;
+  if (n === 0 || n >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
+}
+
+// src/core/currency.ts
+var CURRENCIES = {
+  USD: "$",
+  CNY: "\xA5",
+  EUR: "\u20AC",
+  JPY: "JP\xA5",
+  GBP: "\xA3",
+  KRW: "\u20A9"
+};
+var DEFAULT_RATES = {
+  USD: 1,
+  CNY: 7.2,
+  EUR: 0.92,
+  JPY: 150,
+  GBP: 0.79,
+  KRW: 1350
+};
+function convertBalance(target, targetRate, amount, from) {
+  if (from === target) return amount;
+  const fromRate = DEFAULT_RATES[from] ?? 1;
+  const usd = from === "USD" ? amount : amount / fromRate;
+  return target === "USD" ? usd : usd * targetRate;
+}
+function balanceSymbol(currency) {
+  const sym = CURRENCIES[currency];
+  return sym ?? currency + " ";
+}
+function formatBalanceText(list, pref, rate) {
+  const custom = list.find((x) => x.display);
+  if (custom?.display) return custom.display;
+  const native = pref ? list.find((x) => x.currency === pref) : void 0;
+  if (native) return balanceSymbol(native.currency) + formatBalanceAmount(native.total);
+  const base = list[0];
+  const baseAmt = parseFloat(base.total);
+  const converted = Number.isFinite(baseAmt) ? convertBalance(pref || base.currency, rate, baseAmt, base.currency) : baseAmt;
+  const shown = pref && base.currency !== pref ? converted.toLocaleString("en-US", { maximumFractionDigits: 2 }) : formatBalanceAmount(base.total);
+  return balanceSymbol(pref || base.currency) + shown;
+}
+
+// src/core/estimate.ts
 function estimateTokens(text) {
   if (!text || text.length === 0) return 0;
   let ascii = 0;
@@ -624,73 +944,25 @@ function estimateTokens(text) {
   const asciiPerToken = jsonLike ? 3.5 : codeLike ? 3.5 : 4;
   return Math.max(1, Math.ceil(ascii / asciiPerToken + cjk / 1));
 }
-var BALANCE_POLL_MS = 5 * 60 * 1e3;
-function convertBalance(target, targetRate, amount, from) {
-  if (from === target) return amount;
-  const fromRate = DEFAULT_RATES[from] ?? 1;
-  const usd = from === "USD" ? amount : amount / fromRate;
-  return target === "USD" ? usd : usd * targetRate;
-}
-function findOpencodeKey(api, provider) {
-  try {
-    const provs = api.state.provider;
-    const id = provider.id.toLowerCase();
-    const hit = provs.find((p) => p.id.toLowerCase() === id) ?? provs.find((p) => p.id.toLowerCase().startsWith(id));
-    if (!hit) return "";
-    const k = typeof hit.key === "string" ? hit.key : "";
-    if (k) return k;
-    return typeof hit.options?.apiKey === "string" ? hit.options.apiKey : "";
-  } catch {
-    return "";
-  }
-}
-function balanceSymbol(currency) {
-  const sym = CURRENCIES[currency];
-  return sym ?? currency + " ";
-}
-function fmtCompact(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
-  return String(Math.round(n));
-}
-function formatBalanceAmount(total) {
-  const n = parseFloat(total);
-  if (!Number.isFinite(n)) return total;
-  if (n === 0 || n >= 1) return n.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-  return n.toLocaleString("en-US", {
-    maximumFractionDigits: 6
-  });
-}
-function formatBalanceText(list, pref, rate) {
-  const native = pref ? list.find((x) => x.currency === pref) : void 0;
-  if (native) return balanceSymbol(native.currency) + formatBalanceAmount(native.total);
-  const base = list[0];
-  const baseAmt = parseFloat(base.total);
-  const converted = Number.isFinite(baseAmt) ? convertBalance(pref || base.currency, rate, baseAmt, base.currency) : baseAmt;
-  const shown = pref && base.currency !== pref ? converted.toLocaleString("en-US", {
-    maximumFractionDigits: 2
-  }) : formatBalanceAmount(base.total);
-  return balanceSymbol(pref || base.currency) + shown;
-}
-var CURRENCIES = {
-  USD: "$",
-  CNY: "\xA5",
-  EUR: "\u20AC",
-  JPY: "JP\xA5",
-  GBP: "\xA3",
-  KRW: "\u20A9"
-};
-var DEFAULT_RATES = {
-  USD: 1,
-  CNY: 7.2,
-  EUR: 0.92,
-  JPY: 150,
-  GBP: 0.79,
-  KRW: 1350
-};
+
+// src/panel/TokenCachePanel.tsx
+import { createComponent as _$createComponent } from "@opentui/solid";
+import { effect as _$effect } from "@opentui/solid";
+import { createTextNode as _$createTextNode } from "@opentui/solid";
+import { insertNode as _$insertNode } from "@opentui/solid";
+import { insert as _$insert } from "@opentui/solid";
+import { setProp as _$setProp } from "@opentui/solid";
+import { use as _$use } from "@opentui/solid";
+import { spread as _$spread } from "@opentui/solid";
+import { mergeProps as _$mergeProps } from "@opentui/solid";
+import { memo as _$memo } from "@opentui/solid";
+import { createElement as _$createElement } from "@opentui/solid";
+import { createMemo, createSignal, createEffect, onMount, onCleanup, Show, untrack } from "solid-js";
+
+// src/_version.ts
+var PLUGIN_VERSION = "1.7.5";
+
+// src/panel/TokenCachePanel.tsx
 var MIN_PANEL_WIDTH = 20;
 var DEFAULT_PANEL_WIDTH = 26;
 var LABEL_GAP = 1;
@@ -699,6 +971,16 @@ var BAR_GAP = 1;
 var PCT_FIXED_WIDTH = 5;
 var HEADER_PREFIX = 2;
 var UNIT_GAP = 1;
+var BALANCE_DETAIL_LABELS = {
+  plan: "balDetailPlan",
+  used: "balDetailUsed",
+  remaining: "balDetailRemaining",
+  window: "balDetailWindow",
+  reset: "balDetailReset",
+  codeReview: "balDetailCodeReview",
+  credits: "balDetailCredits",
+  resetCredits: "balDetailResetCredits"
+};
 function TokenCachePanel(props) {
   const [panelWidth, setPanelWidth] = createSignal(DEFAULT_PANEL_WIDTH);
   const [open, setOpen] = createSignal(true);
@@ -706,6 +988,7 @@ function TokenCachePanel(props) {
   const [modelOpen, setModelOpen] = createSignal(true);
   const [distOpen, setDistOpen] = createSignal(false);
   const [skillsOpen, setSkillsOpen] = createSignal(true);
+  const [balanceOpen, setBalanceOpen] = createSignal(false);
   let boxEl;
   createEffect(() => {
     props.signals.setSidebarVisible(true);
@@ -741,6 +1024,31 @@ function TokenCachePanel(props) {
     setBorderVisible
   } = props.signals;
   const t = createT(() => langCode());
+  const formatBalanceDuration = (seconds, fallback = "") => {
+    if (!Number.isFinite(seconds)) return "";
+    let remaining = Math.max(0, Math.round(seconds));
+    const days = Math.floor(remaining / 86400);
+    remaining %= 86400;
+    const hours = Math.floor(remaining / 3600);
+    remaining %= 3600;
+    const minutes = Math.floor(remaining / 60);
+    const parts = [];
+    if (days > 0) parts.push(`${days}${t("balDay")}`);
+    if (hours > 0 && parts.length < 2) parts.push(`${hours}${t("balHour")}`);
+    if (minutes > 0 && parts.length < 2) parts.push(`${minutes}${t("balMinute")}`);
+    return parts.join(langCode() === "en" ? " " : "") || fallback;
+  };
+  const formatBalanceDetailValue = (detail) => {
+    if (detail.value === "unlimited") return t("balUnlimited");
+    if (detail.key !== "reset") return detail.value;
+    return formatBalanceDuration(Number(detail.value), t("balResetSoon")) || detail.value;
+  };
+  const formatBalanceDetailLabel = (detail) => {
+    const label = t(BALANCE_DETAIL_LABELS[detail.key]);
+    if (detail.windowSeconds === void 0) return label;
+    const window = formatBalanceDuration(detail.windowSeconds);
+    return window ? `${label} (${window})` : label;
+  };
   const [lastDist, setLastDist] = createSignal({
     system: 0,
     user: 0,
@@ -792,6 +1100,7 @@ function TokenCachePanel(props) {
   });
   const [refreshTick, setRefreshTick] = createSignal(0);
   const providerName = createMemo(() => getBalanceProvider(balanceProviderId()).name);
+  const balanceDetails = createMemo(() => balanceState().data?.find((entry) => entry.details)?.details ?? []);
   createEffect(() => {
     if (!autoBalance()) return;
     const sid = props.signals.overrideSessionId() ?? props.sessionId;
@@ -1085,6 +1394,7 @@ function TokenCachePanel(props) {
       setModelOpen(Boolean(props.api.kv.get(`${KV_PREFIX}.model`, true)));
       setDistOpen(Boolean(props.api.kv.get(`${KV_PREFIX}.dist`, false)));
       setSkillsOpen(Boolean(props.api.kv.get(`${KV_PREFIX}.skills`, true)));
+      setBalanceOpen(Boolean(props.api.kv.get(`${KV_PREFIX}.balance.open`, false)));
     } catch {
     }
     const doRestore = () => {
@@ -1190,6 +1500,19 @@ function TokenCachePanel(props) {
   });
   const gutter = createMemo(() => borderVisible() ? 6 : 0);
   const sep = createMemo(() => "\u2500".repeat(Math.max(1, panelWidth() - gutter())));
+  const balanceHeader = () => {
+    const arrow = balanceDetails().length > 0 ? balanceOpen() ? "\u25BC " : "\u25B6 " : "";
+    const title = t("secBalance");
+    const summary = balanceState().data ? formatBalanceText(balanceState().data, balanceCurrency(), exchangeRate()) : "";
+    const gauge = panelWidth() - gutter();
+    const dividerLength = Math.max(1, gauge - visualWidth(arrow + title) - visualWidth(summary) - 1);
+    return {
+      arrow,
+      title,
+      summary,
+      divider: sep().slice(0, dividerLength)
+    };
+  };
   function trendLabel(t2) {
     if (Math.abs(t2) < 0.05) return "-";
     return (t2 > 0 ? "\u2191" : "\u2193") + Math.abs(t2).toFixed(1) + "%";
@@ -1335,25 +1658,25 @@ function TokenCachePanel(props) {
               const prefix = "  \u21B3 " + t("subPrefix");
               const maxSidW = Math.max(6, panelWidth() - visualWidth(prefix));
               return (() => {
-                var _el$70 = _$createElement("text"), _el$71 = _$createElement("span"), _el$72 = _$createElement("span");
-                _$insertNode(_el$70, _el$71);
-                _$insertNode(_el$70, _el$72);
-                _$insert(_el$71, prefix);
-                _$insert(_el$72, () => truncateVisual(props.signals.overrideSessionId(), maxSidW));
+                var _el$76 = _$createElement("text"), _el$77 = _$createElement("span"), _el$78 = _$createElement("span");
+                _$insertNode(_el$76, _el$77);
+                _$insertNode(_el$76, _el$78);
+                _$insert(_el$77, prefix);
+                _$insert(_el$78, () => truncateVisual(props.signals.overrideSessionId(), maxSidW));
                 _$effect((_p$) => {
-                  var _v$17 = {
+                  var _v$21 = {
                     fg: pal().muted
-                  }, _v$18 = {
+                  }, _v$22 = {
                     fg: pal().text
                   };
-                  _v$17 !== _p$.e && (_p$.e = _$setProp(_el$71, "style", _v$17, _p$.e));
-                  _v$18 !== _p$.t && (_p$.t = _$setProp(_el$72, "style", _v$18, _p$.t));
+                  _v$21 !== _p$.e && (_p$.e = _$setProp(_el$77, "style", _v$21, _p$.e));
+                  _v$22 !== _p$.t && (_p$.t = _$setProp(_el$78, "style", _v$22, _p$.t));
                   return _p$;
                 }, {
                   e: void 0,
                   t: void 0
                 });
-                return _el$70;
+                return _el$76;
               })();
             })();
           }
@@ -1363,30 +1686,30 @@ function TokenCachePanel(props) {
           },
           get fallback() {
             return [(() => {
-              var _el$73 = _$createElement("text");
-              _$insert(_el$73, sep);
-              _$effect((_$p) => _$setProp(_el$73, "fg", pal().muted, _$p));
-              return _el$73;
+              var _el$79 = _$createElement("text");
+              _$insert(_el$79, sep);
+              _$effect((_$p) => _$setProp(_el$79, "fg", pal().muted, _$p));
+              return _el$79;
             })(), (() => {
-              var _el$74 = _$createElement("text"), _el$75 = _$createElement("span"), _el$77 = _$createElement("span");
-              _$insertNode(_el$74, _el$75);
-              _$insertNode(_el$74, _el$77);
-              _$insertNode(_el$75, _$createTextNode(`> `));
-              _$insert(_el$77, () => t("noData"));
+              var _el$80 = _$createElement("text"), _el$81 = _$createElement("span"), _el$83 = _$createElement("span");
+              _$insertNode(_el$80, _el$81);
+              _$insertNode(_el$80, _el$83);
+              _$insertNode(_el$81, _$createTextNode(`> `));
+              _$insert(_el$83, () => t("noData"));
               _$effect((_p$) => {
-                var _v$19 = {
+                var _v$23 = {
                   fg: pal().muted
-                }, _v$20 = {
+                }, _v$24 = {
                   fg: pal().muted
                 };
-                _v$19 !== _p$.e && (_p$.e = _$setProp(_el$75, "style", _v$19, _p$.e));
-                _v$20 !== _p$.t && (_p$.t = _$setProp(_el$77, "style", _v$20, _p$.t));
+                _v$23 !== _p$.e && (_p$.e = _$setProp(_el$81, "style", _v$23, _p$.e));
+                _v$24 !== _p$.t && (_p$.t = _$setProp(_el$83, "style", _v$24, _p$.t));
                 return _p$;
               }, {
                 e: void 0,
                 t: void 0
               });
-              return _el$74;
+              return _el$80;
             })()];
           },
           get children() {
@@ -1565,37 +1888,37 @@ function TokenCachePanel(props) {
               },
               get children() {
                 return [_$memo(() => (() => {
-                  var _el$78 = _$createElement("text"), _el$79 = _$createElement("span"), _el$80 = _$createElement("span"), _el$81 = _$createElement("b"), _el$82 = _$createElement("span");
-                  _$insertNode(_el$78, _el$79);
-                  _$insertNode(_el$78, _el$80);
-                  _$insertNode(_el$78, _el$82);
-                  _$setProp(_el$78, "onMouseUp", () => setModelOpen((o) => {
+                  var _el$84 = _$createElement("text"), _el$85 = _$createElement("span"), _el$86 = _$createElement("span"), _el$87 = _$createElement("b"), _el$88 = _$createElement("span");
+                  _$insertNode(_el$84, _el$85);
+                  _$insertNode(_el$84, _el$86);
+                  _$insertNode(_el$84, _el$88);
+                  _$setProp(_el$84, "onMouseUp", () => setModelOpen((o) => {
                     const n = !o;
                     persistFold("model", n);
                     return n;
                   }));
-                  _$insert(_el$79, () => modelOpen() ? "\u25BC " : "\u25B6 ");
-                  _$insertNode(_el$80, _el$81);
-                  _$insert(_el$81, () => t("secModel"));
-                  _$insert(_el$82, () => sep().slice(visualWidth((modelOpen() ? "\u25BC " : "\u25B6 ") + t("secModel"))));
+                  _$insert(_el$85, () => modelOpen() ? "\u25BC " : "\u25B6 ");
+                  _$insertNode(_el$86, _el$87);
+                  _$insert(_el$87, () => t("secModel"));
+                  _$insert(_el$88, () => sep().slice(visualWidth((modelOpen() ? "\u25BC " : "\u25B6 ") + t("secModel"))));
                   _$effect((_p$) => {
-                    var _v$21 = {
+                    var _v$25 = {
                       fg: pal().muted
-                    }, _v$22 = {
+                    }, _v$26 = {
                       fg: pal().primary
-                    }, _v$23 = {
+                    }, _v$27 = {
                       fg: pal().muted
                     };
-                    _v$21 !== _p$.e && (_p$.e = _$setProp(_el$79, "style", _v$21, _p$.e));
-                    _v$22 !== _p$.t && (_p$.t = _$setProp(_el$80, "style", _v$22, _p$.t));
-                    _v$23 !== _p$.a && (_p$.a = _$setProp(_el$82, "style", _v$23, _p$.a));
+                    _v$25 !== _p$.e && (_p$.e = _$setProp(_el$85, "style", _v$25, _p$.e));
+                    _v$26 !== _p$.t && (_p$.t = _$setProp(_el$86, "style", _v$26, _p$.t));
+                    _v$27 !== _p$.a && (_p$.a = _$setProp(_el$88, "style", _v$27, _p$.a));
                     return _p$;
                   }, {
                     e: void 0,
                     t: void 0,
                     a: void 0
                   });
-                  return _el$78;
+                  return _el$84;
                 })()), _$createComponent(Show, {
                   get when() {
                     return modelOpen();
@@ -1668,37 +1991,37 @@ function TokenCachePanel(props) {
                   },
                   get children() {
                     return [_$memo(() => (() => {
-                      var _el$83 = _$createElement("text"), _el$84 = _$createElement("span"), _el$85 = _$createElement("span"), _el$86 = _$createElement("b"), _el$87 = _$createElement("span");
-                      _$insertNode(_el$83, _el$84);
-                      _$insertNode(_el$83, _el$85);
-                      _$insertNode(_el$83, _el$87);
-                      _$setProp(_el$83, "onMouseUp", () => setDistOpen((o) => {
+                      var _el$89 = _$createElement("text"), _el$90 = _$createElement("span"), _el$91 = _$createElement("span"), _el$92 = _$createElement("b"), _el$93 = _$createElement("span");
+                      _$insertNode(_el$89, _el$90);
+                      _$insertNode(_el$89, _el$91);
+                      _$insertNode(_el$89, _el$93);
+                      _$setProp(_el$89, "onMouseUp", () => setDistOpen((o) => {
                         const n = !o;
                         persistFold("dist", n);
                         return n;
                       }));
-                      _$insert(_el$84, () => distOpen() ? "\u25BC " : "\u25B6 ");
-                      _$insertNode(_el$85, _el$86);
-                      _$insert(_el$86, () => t("distTitle"));
-                      _$insert(_el$87, () => sep().slice(visualWidth((distOpen() ? "\u25BC " : "\u25B6 ") + t("distTitle"))));
+                      _$insert(_el$90, () => distOpen() ? "\u25BC " : "\u25B6 ");
+                      _$insertNode(_el$91, _el$92);
+                      _$insert(_el$92, () => t("distTitle"));
+                      _$insert(_el$93, () => sep().slice(visualWidth((distOpen() ? "\u25BC " : "\u25B6 ") + t("distTitle"))));
                       _$effect((_p$) => {
-                        var _v$24 = {
+                        var _v$28 = {
                           fg: pal().muted
-                        }, _v$25 = {
+                        }, _v$29 = {
                           fg: pal().primary
-                        }, _v$26 = {
+                        }, _v$30 = {
                           fg: pal().muted
                         };
-                        _v$24 !== _p$.e && (_p$.e = _$setProp(_el$84, "style", _v$24, _p$.e));
-                        _v$25 !== _p$.t && (_p$.t = _$setProp(_el$85, "style", _v$25, _p$.t));
-                        _v$26 !== _p$.a && (_p$.a = _$setProp(_el$87, "style", _v$26, _p$.a));
+                        _v$28 !== _p$.e && (_p$.e = _$setProp(_el$90, "style", _v$28, _p$.e));
+                        _v$29 !== _p$.t && (_p$.t = _$setProp(_el$91, "style", _v$29, _p$.t));
+                        _v$30 !== _p$.a && (_p$.a = _$setProp(_el$93, "style", _v$30, _p$.a));
                         return _p$;
                       }, {
                         e: void 0,
                         t: void 0,
                         a: void 0
                       });
-                      return _el$83;
+                      return _el$89;
                     })()), _$createComponent(Show, {
                       get when() {
                         return distOpen();
@@ -1781,37 +2104,37 @@ function TokenCachePanel(props) {
                   },
                   get children() {
                     return [_$memo(() => (() => {
-                      var _el$88 = _$createElement("text"), _el$89 = _$createElement("span"), _el$90 = _$createElement("span"), _el$91 = _$createElement("b"), _el$92 = _$createElement("span"), _el$93 = _$createTextNode(` (`), _el$94 = _$createTextNode(`)`), _el$95 = _$createElement("span");
-                      _$insertNode(_el$88, _el$89);
-                      _$insertNode(_el$88, _el$90);
-                      _$insertNode(_el$88, _el$92);
-                      _$insertNode(_el$88, _el$95);
-                      _$setProp(_el$88, "onMouseUp", () => setSkillsOpen((o) => {
+                      var _el$94 = _$createElement("text"), _el$95 = _$createElement("span"), _el$96 = _$createElement("span"), _el$97 = _$createElement("b"), _el$98 = _$createElement("span"), _el$99 = _$createTextNode(` (`), _el$100 = _$createTextNode(`)`), _el$101 = _$createElement("span");
+                      _$insertNode(_el$94, _el$95);
+                      _$insertNode(_el$94, _el$96);
+                      _$insertNode(_el$94, _el$98);
+                      _$insertNode(_el$94, _el$101);
+                      _$setProp(_el$94, "onMouseUp", () => setSkillsOpen((o) => {
                         const n = !o;
                         persistFold("skills", n);
                         return n;
                       }));
-                      _$insert(_el$89, () => skillsOpen() ? "\u25BC " : "\u25B6 ");
-                      _$insertNode(_el$90, _el$91);
-                      _$insert(_el$91, () => t("secSkills"));
-                      _$insertNode(_el$92, _el$93);
-                      _$insertNode(_el$92, _el$94);
-                      _$insert(_el$92, () => data().skills.length, _el$94);
-                      _$insert(_el$95, () => sep().slice(visualWidth((skillsOpen() ? "\u25BC " : "\u25B6 ") + t("secSkills") + ` (${data().skills.length})`)));
+                      _$insert(_el$95, () => skillsOpen() ? "\u25BC " : "\u25B6 ");
+                      _$insertNode(_el$96, _el$97);
+                      _$insert(_el$97, () => t("secSkills"));
+                      _$insertNode(_el$98, _el$99);
+                      _$insertNode(_el$98, _el$100);
+                      _$insert(_el$98, () => data().skills.length, _el$100);
+                      _$insert(_el$101, () => sep().slice(visualWidth((skillsOpen() ? "\u25BC " : "\u25B6 ") + t("secSkills") + ` (${data().skills.length})`)));
                       _$effect((_p$) => {
-                        var _v$27 = {
+                        var _v$31 = {
                           fg: pal().muted
-                        }, _v$28 = {
+                        }, _v$32 = {
                           fg: pal().primary
-                        }, _v$29 = {
+                        }, _v$33 = {
                           fg: pal().muted
-                        }, _v$30 = {
+                        }, _v$34 = {
                           fg: pal().muted
                         };
-                        _v$27 !== _p$.e && (_p$.e = _$setProp(_el$89, "style", _v$27, _p$.e));
-                        _v$28 !== _p$.t && (_p$.t = _$setProp(_el$90, "style", _v$28, _p$.t));
-                        _v$29 !== _p$.a && (_p$.a = _$setProp(_el$92, "style", _v$29, _p$.a));
-                        _v$30 !== _p$.o && (_p$.o = _$setProp(_el$95, "style", _v$30, _p$.o));
+                        _v$31 !== _p$.e && (_p$.e = _$setProp(_el$95, "style", _v$31, _p$.e));
+                        _v$32 !== _p$.t && (_p$.t = _$setProp(_el$96, "style", _v$32, _p$.t));
+                        _v$33 !== _p$.a && (_p$.a = _$setProp(_el$98, "style", _v$33, _p$.a));
+                        _v$34 !== _p$.o && (_p$.o = _$setProp(_el$101, "style", _v$34, _p$.o));
                         return _p$;
                       }, {
                         e: void 0,
@@ -1819,7 +2142,7 @@ function TokenCachePanel(props) {
                         a: void 0,
                         o: void 0
                       });
-                      return _el$88;
+                      return _el$94;
                     })()), _$createComponent(Show, {
                       get when() {
                         return skillsOpen();
@@ -1830,10 +2153,10 @@ function TokenCachePanel(props) {
                           const maxLabel = Math.max(4, panelWidth() - gutter() - rightW - 1);
                           const label = truncateVisual(sk.name, maxLabel);
                           return (() => {
-                            var _el$96 = _$createElement("text");
-                            _$insert(_el$96, () => justify(label, fmt(sk.tokens), t("tok")));
-                            _$effect((_$p) => _$setProp(_el$96, "fg", pal().muted, _$p));
-                            return _el$96;
+                            var _el$102 = _$createElement("text");
+                            _$insert(_el$102, () => justify(label, fmt(sk.tokens), t("tok")));
+                            _$effect((_$p) => _$setProp(_el$102, "fg", pal().muted, _$p));
+                            return _el$102;
                           })();
                         });
                       }
@@ -1962,10 +2285,72 @@ function TokenCachePanel(props) {
                         return _$memo(() => balanceState().status === "ok")() && balanceState().data;
                       },
                       get children() {
-                        var _el$69 = _$createElement("text");
-                        _$insert(_el$69, () => justify(t("balTotal"), formatBalanceText(balanceState().data, balanceCurrency(), exchangeRate())));
-                        _$effect((_$p) => _$setProp(_el$69, "fg", pal().text, _$p));
-                        return _el$69;
+                        return [_$createComponent(Show, {
+                          get when() {
+                            return balanceDetails().length > 0;
+                          },
+                          get children() {
+                            return [(() => {
+                              var _el$69 = _$createElement("text"), _el$70 = _$createElement("span"), _el$71 = _$createElement("span"), _el$72 = _$createElement("b"), _el$73 = _$createElement("span"), _el$74 = _$createElement("span");
+                              _$insertNode(_el$69, _el$70);
+                              _$insertNode(_el$69, _el$71);
+                              _$insertNode(_el$69, _el$73);
+                              _$insertNode(_el$69, _el$74);
+                              _$setProp(_el$69, "onMouseUp", () => {
+                                const next = !balanceOpen();
+                                setBalanceOpen(next);
+                                persistFold("balance.open", next);
+                              });
+                              _$insert(_el$70, () => balanceHeader().arrow);
+                              _$insertNode(_el$71, _el$72);
+                              _$insert(_el$72, () => balanceHeader().title);
+                              _$insert(_el$73, () => balanceHeader().divider);
+                              _$insert(_el$74, () => " " + balanceHeader().summary);
+                              _$effect((_p$) => {
+                                var _v$15 = pal().text, _v$16 = {
+                                  fg: pal().muted
+                                }, _v$17 = {
+                                  fg: pal().primary
+                                }, _v$18 = {
+                                  fg: pal().muted
+                                };
+                                _v$15 !== _p$.e && (_p$.e = _$setProp(_el$69, "fg", _v$15, _p$.e));
+                                _v$16 !== _p$.t && (_p$.t = _$setProp(_el$70, "style", _v$16, _p$.t));
+                                _v$17 !== _p$.a && (_p$.a = _$setProp(_el$71, "style", _v$17, _p$.a));
+                                _v$18 !== _p$.o && (_p$.o = _$setProp(_el$73, "style", _v$18, _p$.o));
+                                return _p$;
+                              }, {
+                                e: void 0,
+                                t: void 0,
+                                a: void 0,
+                                o: void 0
+                              });
+                              return _el$69;
+                            })(), _$createComponent(Show, {
+                              get when() {
+                                return balanceOpen();
+                              },
+                              get children() {
+                                return balanceDetails().map((detail) => (() => {
+                                  var _el$103 = _$createElement("text");
+                                  _$insert(_el$103, () => justify(formatBalanceDetailLabel(detail) + ":", formatBalanceDetailValue(detail)));
+                                  _$effect((_$p) => _$setProp(_el$103, "fg", pal().muted, _$p));
+                                  return _el$103;
+                                })());
+                              }
+                            })];
+                          }
+                        }), _$createComponent(Show, {
+                          get when() {
+                            return balanceDetails().length === 0;
+                          },
+                          get children() {
+                            var _el$75 = _$createElement("text");
+                            _$insert(_el$75, () => justify(t("balTotal"), formatBalanceText(balanceState().data, balanceCurrency(), exchangeRate())));
+                            _$effect((_$p) => _$setProp(_el$75, "fg", pal().text, _$p));
+                            return _el$75;
+                          }
+                        })];
                       }
                     })];
                   }
@@ -1977,13 +2362,13 @@ function TokenCachePanel(props) {
       }
     }), null);
     _$effect((_p$) => {
-      var _v$15 = {
+      var _v$19 = {
         fg: pal().muted
-      }, _v$16 = {
+      }, _v$20 = {
         fg: pal().primary
       };
-      _v$15 !== _p$.e && (_p$.e = _$setProp(_el$3, "style", _v$15, _p$.e));
-      _v$16 !== _p$.t && (_p$.t = _$setProp(_el$4, "style", _v$16, _p$.t));
+      _v$19 !== _p$.e && (_p$.e = _$setProp(_el$3, "style", _v$19, _p$.e));
+      _v$20 !== _p$.t && (_p$.t = _$setProp(_el$4, "style", _v$20, _p$.t));
       return _p$;
     }, {
       e: void 0,
@@ -1991,6 +2376,54 @@ function TokenCachePanel(props) {
     });
     return _el$;
   })();
+}
+
+// src/index.tsx
+var DEBUG_LANG = typeof process !== "undefined" ? process.env?.CACHE_TUI_LANG : void 0;
+var INIT_LANG = DEBUG_LANG !== void 0 && LANG_META.some((m) => m.code === DEBUG_LANG) ? DEBUG_LANG : detectLang();
+var BALANCE_POLL_MS = 5 * 60 * 1e3;
+function readOpenAIOAuthToken(api) {
+  try {
+    const loader = typeof process !== "undefined" ? process?.getBuiltinModule : void 0;
+    const fs = loader?.("node:fs");
+    if (!fs) return "";
+    const stateDir = api.state.path.state.replace(/[\\/]+$/, "");
+    const home = typeof process !== "undefined" ? process?.env.HOME || process?.env.USERPROFILE || "" : "";
+    const dataHome = typeof process !== "undefined" ? process?.env.XDG_DATA_HOME : void 0;
+    const paths = [stateDir ? `${stateDir}/auth.json` : "", dataHome ? `${dataHome}/opencode/auth.json` : "", home ? `${home}/.local/share/opencode/auth.json` : ""];
+    for (const path of paths) {
+      if (!path) continue;
+      try {
+        const auth = JSON.parse(fs.readFileSync(path, "utf8"));
+        const openai = auth.openai;
+        if (openai && typeof openai === "object") {
+          const record = openai;
+          if (record.type === "oauth" && typeof record.access === "string") return record.access;
+        }
+      } catch {
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+function findOpencodeKey(api, provider) {
+  try {
+    const provs = api.state.provider;
+    const id = provider.id.toLowerCase();
+    const hit = provs.find((p) => p.id.toLowerCase() === id) ?? provs.find((p) => p.id.toLowerCase().startsWith(id));
+    if (id === "openai") {
+      const oauth = readOpenAIOAuthToken(api);
+      if (oauth) return oauth;
+    }
+    if (!hit) return "";
+    const k = typeof hit.key === "string" ? hit.key : "";
+    if (k) return k;
+    return typeof hit.options?.apiKey === "string" ? hit.options.apiKey : "";
+  } catch {
+    return "";
+  }
 }
 var PATH_CHROME = 2;
 var HIDE_PATH_BELOW = 14;
@@ -2010,7 +2443,7 @@ function BottomStatusBar(props) {
   const KV_PREFIX = "cache_panel";
   const t = createT(() => props.signals.langCode());
   const sid = props.sessionId;
-  const stats = createMemo(() => {
+  const stats = createMemo2(() => {
     const id = sid;
     if (!id) return null;
     const msgs = props.api.state.session.messages(id);
@@ -2053,7 +2486,7 @@ function BottomStatusBar(props) {
       write
     };
   });
-  createEffect(() => {
+  createEffect2(() => {
     if (!props.signals.autoBalance()) return;
     const id = sid;
     if (!id) return;
@@ -2084,7 +2517,7 @@ function BottomStatusBar(props) {
       props.signals.setBalanceUnsupported(true);
     }
   });
-  const pal = createMemo(() => {
+  const pal = createMemo2(() => {
     const th = props.api.theme.current;
     const sat = (k, fb) => desaturateTo(th[k], MAX_SAT, fb);
     return {
@@ -2095,45 +2528,45 @@ function BottomStatusBar(props) {
       error: sat("error", FALLBACK.error)
     };
   });
-  const hitColor = createMemo(() => {
+  const hitColor = createMemo2(() => {
     const r = stats()?.hitRate ?? -1;
     if (r >= 85) return pal().success;
     if (r >= 70) return pal().warning;
     return pal().error;
   });
-  const trend = createMemo(() => {
+  const trend = createMemo2(() => {
     const s = stats();
     if (!s || s.prevHitRate < 0 || s.hitRate < 0) return null;
     const d = s.hitRate - s.prevHitRate;
     return Math.abs(d) < 0.05 ? null : d;
   });
-  const balanceText = createMemo(() => {
+  const balanceText = createMemo2(() => {
     const s = props.signals.balanceState();
     if (s.status === "ok" && s.data) return formatBalanceText(s.data, props.signals.balanceCurrency(), props.signals.exchangeRate());
     if (s.status === "loading") return "\u2026";
     if (s.status === "error") return "\u26A0";
     return "-";
   });
-  const directory = createMemo(() => {
+  const directory = createMemo2(() => {
     try {
       return props.api.state.path.directory;
     } catch {
       return "";
     }
   });
-  const [termW, setTermW] = createSignal(props.api.renderer.terminalWidth);
-  createEffect(() => {
+  const [termW, setTermW] = createSignal2(props.api.renderer.terminalWidth);
+  createEffect2(() => {
     const r = props.api.renderer;
     if (typeof r.on !== "function" || typeof r.off !== "function") return;
     const onResize = () => setTermW(props.api.renderer.terminalWidth);
     r.on("resize", onResize);
-    onCleanup(() => r.off("resize", onResize));
+    onCleanup2(() => r.off("resize", onResize));
   });
-  createEffect(() => {
+  createEffect2(() => {
     const timer = setInterval(() => setTermW(props.api.renderer.terminalWidth), 500);
-    onCleanup(() => clearInterval(timer));
+    onCleanup2(() => clearInterval(timer));
   });
-  const statsSegs = createMemo(() => {
+  const statsSegs = createMemo2(() => {
     const s = stats();
     const hr = s && s.hitRate >= 0 ? (Math.floor(s.hitRate * 10) / 10).toFixed(1) + "%" : "--";
     const segs = [{
@@ -2174,19 +2607,19 @@ function BottomStatusBar(props) {
     });
     return segs;
   });
-  const statsW = createMemo(() => {
+  const statsW = createMemo2(() => {
     let w = 0;
     for (const sg of statsSegs()) w += visualWidth(sg.text);
     return w;
   });
-  const sessionCost = createMemo(() => {
+  const sessionCost = createMemo2(() => {
     try {
       return num(props.api.state.session.get(sid)?.cost);
     } catch {
       return 0;
     }
   });
-  const usageText = createMemo(() => {
+  const usageText = createMemo2(() => {
     const id = sid;
     if (!id) return "";
     const msgs = props.api.state.session.messages(id);
@@ -2216,70 +2649,70 @@ function BottomStatusBar(props) {
     const cost = sessionCost();
     return cost > 0 ? context + " \xB7 " + fmtCost(cost) : context;
   });
-  const rightText = createMemo(() => {
+  const rightText = createMemo2(() => {
     const cmds = keyShortcut(props.api, "command.palette.show", "ctrl+p") + " commands";
     const u = usageText();
     if (u) return u + " " + cmds;
     return keyShortcut(props.api, "agent.cycle", "") + " agents " + cmds;
   });
-  const rightW = createMemo(() => visualWidth(rightText()));
-  const inputW = createMemo(() => termW() - (props.signals.sidebarVisible() ? 42 : 0) - 4);
-  const dirDisplay = createMemo(() => {
+  const rightW = createMemo2(() => visualWidth(rightText()));
+  const inputW = createMemo2(() => termW() - (props.signals.sidebarVisible() ? 42 : 0) - 4);
+  const dirDisplay = createMemo2(() => {
     const avail = inputW() - statsW() - rightW() - PATH_CHROME;
     if (avail < HIDE_PATH_BELOW) return "";
     return truncateVisual(directory(), avail);
   });
-  const dirFallback = createMemo(() => {
+  const dirFallback = createMemo2(() => {
     const avail = inputW() - rightW() - PATH_CHROME;
     if (avail < HIDE_PATH_BELOW) return "";
     return truncateVisual(directory(), avail);
   });
-  onMount(() => {
+  onMount2(() => {
     try {
-      const v = props.api.kv.get(`${KV_PREFIX}.section.bottom`, true);
-      props.signals.setSectionBottom(v !== false);
+      const v = props.api.kv.get(`${KV_PREFIX}.section.bottom`, false);
+      props.signals.setSectionBottom(v === true);
     } catch {
     }
   });
-  return _$createComponent(Show, {
+  return _$createComponent2(Show2, {
     get when() {
       return props.signals.sectionBottom();
     },
     get fallback() {
       return (() => {
-        var _el$101 = _$createElement("text");
-        _$insert(_el$101, dirFallback);
-        _$effect((_$p) => _$setProp(_el$101, "fg", pal().muted, _$p));
-        return _el$101;
+        var _el$5 = _$createElement2("text");
+        _$insert2(_el$5, dirFallback);
+        _$effect2((_$p) => _$setProp2(_el$5, "fg", pal().muted, _$p));
+        return _el$5;
       })();
     },
     get children() {
-      var _el$97 = _$createElement("box"), _el$98 = _$createElement("text"), _el$99 = _$createElement("box"), _el$100 = _$createElement("text");
-      _$insertNode(_el$97, _el$98);
-      _$insertNode(_el$97, _el$99);
-      _$setProp(_el$97, "marginLeft", 1);
-      _$setProp(_el$97, "flexGrow", 1);
-      _$setProp(_el$97, "flexShrink", 0);
-      _$setProp(_el$97, "flexDirection", "row");
-      _$setProp(_el$97, "justifyContent", "space-between");
-      _$insert(_el$98, dirDisplay);
-      _$insertNode(_el$99, _el$100);
-      _$setProp(_el$99, "flexDirection", "row");
-      _$insert(_el$100, _$createComponent(For, {
+      var _el$ = _$createElement2("box"), _el$2 = _$createElement2("text"), _el$3 = _$createElement2("box"), _el$4 = _$createElement2("text");
+      _$insertNode2(_el$, _el$2);
+      _$insertNode2(_el$, _el$3);
+      _$setProp2(_el$, "marginLeft", 1);
+      _$setProp2(_el$, "flexGrow", 1);
+      _$setProp2(_el$, "flexShrink", 0);
+      _$setProp2(_el$, "flexDirection", "row");
+      _$setProp2(_el$, "justifyContent", "space-between");
+      _$insert2(_el$2, dirDisplay);
+      _$insertNode2(_el$3, _el$4);
+      _$setProp2(_el$3, "flexDirection", "row");
+      _$insert2(_el$4, _$createComponent2(For, {
         get each() {
           return statsSegs();
         },
         children: (sg) => (() => {
-          var _el$102 = _$createElement("span");
-          _$insert(_el$102, () => sg.text);
-          _$effect((_$p) => _$setProp(_el$102, "style", {
+          var _el$6 = _$createElement2("span");
+          _$insert2(_el$6, () => sg.text);
+          _$effect2((_$p) => _$setProp2(_el$6, "style", {
             fg: sg.color
           }, _$p));
-          return _el$102;
+          return _el$6;
         })()
       }));
-      _$effect((_$p) => _$setProp(_el$98, "fg", pal().muted, _$p));
-      return _el$97;
+      _$effect2((_$p) => _$setProp2(_el$2, "fg", pal().muted, _$p));
+      return _el$;
     }
   });
 }
@@ -2296,7 +2729,7 @@ function createSidebarSlot(api, signals) {
             api.kv.set("cache_panel.session", "");
           }
         }
-        return _$createComponent(TokenCachePanel, {
+        return _$createComponent2(TokenCachePanel, {
           get theme() {
             return ctx.theme.current;
           },
@@ -2310,25 +2743,77 @@ function createSidebarSlot(api, signals) {
     }
   };
 }
+async function kvReady(api) {
+  if (api.kv.ready) return;
+  const deadline = Date.now() + 1500;
+  while (!api.kv.ready && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+function createPromptSlot(api, signals) {
+  return {
+    order: 55,
+    slots: {
+      session_prompt(_ctx, input) {
+        return _$createComponent2(api.ui.Prompt, {
+          get sessionID() {
+            return input.session_id;
+          },
+          get visible() {
+            return input.visible;
+          },
+          get disabled() {
+            return input.disabled;
+          },
+          get onSubmit() {
+            return input.on_submit;
+          },
+          ref(r$) {
+            var _ref$ = input.ref;
+            typeof _ref$ === "function" ? _ref$(r$) : input.ref = r$;
+          },
+          get hint() {
+            return _$createComponent2(BottomStatusBar, {
+              api,
+              signals,
+              get sessionId() {
+                return input.session_id;
+              }
+            });
+          },
+          get right() {
+            return _$createComponent2(api.ui.Slot, {
+              name: "session_prompt_right",
+              get session_id() {
+                return input.session_id;
+              }
+            });
+          }
+        });
+      }
+    }
+  };
+}
 var tui = async (api) => {
-  const [currencySymbol, setCurrencySymbol] = createSignal("$");
-  const [exchangeRate, setExchangeRate] = createSignal(1);
-  const [sectionDetail, setSectionDetail] = createSignal(true);
-  const [sectionModel, setSectionModel] = createSignal(true);
-  const [sectionDist, setSectionDist] = createSignal(true);
-  const [sectionSkills, setSectionSkills] = createSignal(true);
-  const [sectionBalance, setSectionBalance] = createSignal(true);
-  const [sectionBottom, setSectionBottom] = createSignal(true);
-  const [balanceRefresh, setBalanceRefresh] = createSignal(0);
-  const [balanceProviderId, setBalanceProviderId] = createSignal("deepseek");
-  const [autoBalance, setAutoBalance] = createSignal(true);
-  const [balanceUnsupported, setBalanceUnsupported] = createSignal(false);
-  const [balanceCurrency, setBalanceCurrency] = createSignal("");
-  const [borderVisible, setBorderVisible] = createSignal(true);
-  const [langCode, setLangCode] = createSignal(INIT_LANG);
-  const [overrideSessionId, setOverrideSessionId] = createSignal(void 0);
-  const [sidebarVisible, setSidebarVisible] = createSignal(false);
-  const [balanceState, setBalanceState] = createSignal({
+  const KV_PREFIX = "cache_panel";
+  const [currencySymbol, setCurrencySymbol] = createSignal2("$");
+  const [exchangeRate, setExchangeRate] = createSignal2(1);
+  const [sectionDetail, setSectionDetail] = createSignal2(true);
+  const [sectionModel, setSectionModel] = createSignal2(true);
+  const [sectionDist, setSectionDist] = createSignal2(true);
+  const [sectionSkills, setSectionSkills] = createSignal2(true);
+  const [sectionBalance, setSectionBalance] = createSignal2(true);
+  const [sectionBottom, setSectionBottom] = createSignal2(true);
+  const [balanceRefresh, setBalanceRefresh] = createSignal2(0);
+  const [balanceProviderId, setBalanceProviderId] = createSignal2("deepseek");
+  const [autoBalance, setAutoBalance] = createSignal2(true);
+  const [balanceUnsupported, setBalanceUnsupported] = createSignal2(false);
+  const [balanceCurrency, setBalanceCurrency] = createSignal2("");
+  const [borderVisible, setBorderVisible] = createSignal2(true);
+  const [langCode, setLangCode] = createSignal2(INIT_LANG);
+  const [overrideSessionId, setOverrideSessionId] = createSignal2(void 0);
+  const [sidebarVisible, setSidebarVisible] = createSignal2(false);
+  const [balanceState, setBalanceState] = createSignal2({
     status: "idle",
     data: null,
     lastFetch: 0
@@ -2372,41 +2857,13 @@ var tui = async (api) => {
     setSidebarVisible
   };
   api.slots.register(createSidebarSlot(api, signals));
-  api.slots.register({
-    order: 55,
-    slots: {
-      session_prompt(_ctx, input) {
-        return _$createComponent(api.ui.Prompt, {
-          get sessionID() {
-            return input.session_id;
-          },
-          get visible() {
-            return input.visible;
-          },
-          get disabled() {
-            return input.disabled;
-          },
-          get onSubmit() {
-            return input.on_submit;
-          },
-          ref(r$) {
-            var _ref$2 = input.ref;
-            typeof _ref$2 === "function" ? _ref$2(r$) : input.ref = r$;
-          },
-          get hint() {
-            return _$createComponent(BottomStatusBar, {
-              api,
-              signals,
-              get sessionId() {
-                return input.session_id;
-              }
-            });
-          }
-        });
-      }
-    }
-  });
-  const KV_PREFIX = "cache_panel";
+  await kvReady(api);
+  let promptRebuild = false;
+  try {
+    promptRebuild = api.kv.get(`${KV_PREFIX}.section.bottom`, false) === true;
+  } catch {
+  }
+  if (promptRebuild) api.slots.register(createPromptSlot(api, signals));
   const restoreLang = () => {
     try {
       const saved = api.kv.get(`${KV_PREFIX}.lang`);
@@ -2488,9 +2945,9 @@ var tui = async (api) => {
       });
     }
   };
-  createEffect(() => {
+  createEffect2(() => {
     void balanceRefresh();
-    untrack(() => {
+    untrack2(() => {
       void pollBalance();
     });
   });
@@ -2507,16 +2964,16 @@ var tui = async (api) => {
     const t = createT(() => langCode());
     const current = api.kv.get(`${KV_PREFIX}.balance.${provider.id}.key`, "");
     const masked = maskKey(current);
-    dialog?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+    dialog?.replace(() => _$createComponent2(api.ui.DialogPrompt, {
       get title() {
         return provider.name;
       },
       description: () => (() => {
-        var _el$103 = _$createElement("text");
-        _$insert(_el$103, () => t("balKeyPrompt", {
+        var _el$7 = _$createElement2("text");
+        _$insert2(_el$7, () => t("balKeyPrompt", {
           p: provider.name
         }));
-        return _el$103;
+        return _el$7;
       })(),
       get placeholder() {
         return provider.keyPlaceholder ?? "sk-...";
@@ -2556,7 +3013,7 @@ var tui = async (api) => {
       name: "cache-currency"
     },
     onSelect: (dialog) => {
-      dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
         title: "Select Currency",
         get options() {
           return Object.entries(CURRENCIES).map(([code, sym]) => ({
@@ -2593,12 +3050,12 @@ var tui = async (api) => {
       name: "cache-rate"
     },
     onSelect: (dialog) => {
-      dialog?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogPrompt, {
         title: "Exchange Rate",
         description: () => (() => {
-          var _el$104 = _$createElement("text");
-          _$insertNode(_el$104, _$createTextNode(`Enter the exchange rate from USD to your currency (e.g. 7.2 for CNY)`));
-          return _el$104;
+          var _el$8 = _$createElement2("text");
+          _$insertNode2(_el$8, _$createTextNode2(`Enter the exchange rate from USD to your currency (e.g. 7.2 for CNY)`));
+          return _el$8;
         })(),
         placeholder: "1.0",
         get value() {
@@ -2634,7 +3091,7 @@ var tui = async (api) => {
       const distOn = Boolean(api.kv.get(`${KV_PREFIX}.section.dist`, true));
       const skillsOn = Boolean(api.kv.get(`${KV_PREFIX}.section.skills`, true));
       const balanceOn = Boolean(api.kv.get(`${KV_PREFIX}.section.balance`, true));
-      const bottomOn = Boolean(api.kv.get(`${KV_PREFIX}.section.bottom`, true));
+      const bottomOn = Boolean(api.kv.get(`${KV_PREFIX}.section.bottom`, false));
       const borderOn = Boolean(api.kv.get(`${KV_PREFIX}.border`, true));
       const labels = {
         detail: t("secDetail"),
@@ -2646,7 +3103,7 @@ var tui = async (api) => {
         border: t("secBorder")
       };
       const optTitle = (label, on) => `${visualPadEnd(label, 15)}[${on ? "ON" : "OFF"}]`;
-      dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
         get title() {
           return t("secToggle");
         },
@@ -2683,8 +3140,9 @@ var tui = async (api) => {
               message: !cur ? t("borderShown") : t("borderHidden")
             });
           } else {
+            const isBottom = opt.value === "bottom";
             const key = `${KV_PREFIX}.section.${opt.value}`;
-            const cur = Boolean(api.kv.get(key, true));
+            const cur = Boolean(api.kv.get(key, !isBottom));
             api.kv.set(key, !cur);
             if (opt.value === "detail") signals.setSectionDetail(!cur);
             if (opt.value === "model") signals.setSectionModel(!cur);
@@ -2692,12 +3150,19 @@ var tui = async (api) => {
             if (opt.value === "skills") signals.setSectionSkills(!cur);
             if (opt.value === "balance") signals.setSectionBalance(!cur);
             if (opt.value === "bottom") signals.setSectionBottom(!cur);
-            const name = labels[opt.value] ?? opt.value;
-            api.ui.toast({
-              message: t(!cur ? "sectionShown" : "sectionHidden", {
-                s: name
-              })
-            });
+            if (isBottom) {
+              api.ui.toast({
+                message: t(cur ? "bottomRestartOff" : "bottomRestartOn"),
+                duration: 6e3
+              });
+            } else {
+              const name = labels[opt.value] ?? opt.value;
+              api.ui.toast({
+                message: t(!cur ? "sectionShown" : "sectionHidden", {
+                  s: name
+                })
+              });
+            }
           }
           dialog?.clear();
         }
@@ -2719,7 +3184,7 @@ var tui = async (api) => {
       const dist = Boolean(api.kv.get(`${KV_PREFIX}.section.dist`, true));
       const skills = Boolean(api.kv.get(`${KV_PREFIX}.section.skills`, true));
       const balance = Boolean(api.kv.get(`${KV_PREFIX}.section.balance`, true));
-      const bottom = Boolean(api.kv.get(`${KV_PREFIX}.section.bottom`, true));
+      const bottom = Boolean(api.kv.get(`${KV_PREFIX}.section.bottom`, false));
       const on = (v) => v ? "ON" : "OFF";
       api.ui.toast({
         title: t("panelConfigTitle"),
@@ -2747,7 +3212,7 @@ var tui = async (api) => {
     onSelect: (dialog) => {
       const t = createT(() => langCode());
       const cur = langCode();
-      dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
         get title() {
           return t("langTitle");
         },
@@ -2780,7 +3245,7 @@ var tui = async (api) => {
       const current = signals.balanceProviderId();
       const auto = signals.autoBalance();
       const autoLabel = `${t("autoSwitchOpt")} [${auto ? "ON" : "OFF"}]`;
-      dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
         get title() {
           return t("balProvTitle");
         },
@@ -2834,7 +3299,7 @@ var tui = async (api) => {
     },
     onSelect: (dialog) => {
       const t = createT(() => langCode());
-      dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+      dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
         get title() {
           return t("balSelectTitle");
         },
@@ -2976,7 +3441,7 @@ var tui = async (api) => {
           description: ""
         });
         const currentIdx = currentSid ? options.findIndex((o) => o.value === currentSid) : -1;
-        dialog?.replace(() => _$createComponent(api.ui.DialogSelect, {
+        dialog?.replace(() => _$createComponent2(api.ui.DialogSelect, {
           get title() {
             return t("subSelectTitle");
           },
@@ -3005,14 +3470,14 @@ var tui = async (api) => {
         }));
       } else {
         const t = createT(() => langCode());
-        dialog?.replace(() => _$createComponent(api.ui.DialogPrompt, {
+        dialog?.replace(() => _$createComponent2(api.ui.DialogPrompt, {
           get title() {
-            return _$memo(() => !!signals.overrideSessionId())() ? t("subSwitchTitle") : t("subViewTitle");
+            return _$memo2(() => !!signals.overrideSessionId())() ? t("subSwitchTitle") : t("subViewTitle");
           },
           description: () => (() => {
-            var _el$106 = _$createElement("text");
-            _$insert(_el$106, () => t("subNoFound"));
-            return _el$106;
+            var _el$0 = _$createElement2("text");
+            _$insert2(_el$0, () => t("subNoFound"));
+            return _el$0;
           })(),
           placeholder: "ses_...",
           get value() {

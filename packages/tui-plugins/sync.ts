@@ -13,7 +13,7 @@
  *   - 幂等：已是 OML fork 时跳过（除非 --force）。
  */
 
-import { readFile, writeFile, access, copyFile } from "node:fs/promises"
+import { readFile, writeFile, access, copyFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { homedir } from "node:os"
 import { patchMagazine, patchVisualCache, verifyPatch, PATCH_META } from "./patch.ts"
@@ -25,9 +25,29 @@ const checkOnly = args.has("--check")
 const revert = args.has("--revert")
 const force = args.has("--force")
 
-const pluginDir = (kind: Kind): string => {
+/**
+ * 所有已安装副本（`<npm>` 与 `<npm>@latest` 等并存）。
+ *
+ * 为什么扫全部而不是写死一个：宿主的 TUI loader 实际加载哪个目录由安装顺序决定，
+ * 本机就出现过 @latest(1.7.4) 覆盖普通目录(1.5.2) 的情况——只补一个会「补了却没生效」。
+ * sync 以仓库内 bundle 为唯一真源，回放到每一个副本；任一副本没补上都算失败。
+ */
+const pluginDirs = async (kind: Kind): Promise<string[]> => {
   const npm = PATCH_META[kind].npm
-  return join(homedir(), ".cache", "opencode", "packages", npm, "node_modules", npm, "dist")
+  const root = join(homedir(), ".cache", "opencode", "packages")
+  const out: string[] = []
+  let entries: string[] = []
+  try {
+    entries = await readdir(root)
+  } catch {
+    return out
+  }
+  for (const name of entries.sort()) {
+    if (name !== npm && !name.startsWith(`${npm}@`)) continue
+    const dist = join(root, name, "node_modules", npm, "dist", "tui.js")
+    if (await exists(dist)) out.push(dist)
+  }
+  return out
 }
 
 const bundleDir: Record<Kind, string> = {
@@ -45,8 +65,7 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
-async function processOne(kind: Kind): Promise<void> {
-  const target = join(pluginDir(kind), "tui.js")
+async function processTarget(kind: Kind, target: string): Promise<void> {
   const backup = `${target}.oml-orig`
   const patch = kind === "magazine" ? patchMagazine : patchVisualCache
 
@@ -99,7 +118,14 @@ async function main(): Promise<void> {
   console.log(`sync ${revert ? "--revert" : checkOnly ? "--check" : "--apply"} | home=${homedir()}`)
   for (const kind of ["magazine", "visual-cache"] as const) {
     try {
-      await processOne(kind)
+      const dirs = await pluginDirs(kind)
+      if (dirs.length === 0) {
+        console.warn(`[${kind}] 未发现已安装副本（宿主未装该插件？）`)
+        continue
+      }
+      for (const target of dirs) {
+        await processTarget(kind, target)
+      }
     } catch (e) {
       console.error(`[${kind}] 失败：${e instanceof Error ? e.message : String(e)}`)
       process.exitCode = 1

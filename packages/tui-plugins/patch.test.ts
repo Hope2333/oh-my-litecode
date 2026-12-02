@@ -17,9 +17,27 @@ describe("magazine 补丁", () => {
     expect(changes["mag.prefixDecl"]).toBe(1)
     expect(changes["mag.migration"]).toBe(1)
     expect(changes["mag.versionToast"]).toBe(1)
+    expect(changes["mag.titleHelper"]).toBe(1)
+    expect(changes["mag.titleFallback"]).toBe(9)
+    expect(changes["mag.childTitleFallback"]).toBe(1)
+    expect(changes["mag.timeHide"]).toBe(2)
     expect(src).toContain('var KV_PREFIX = "oml_subagent_magazine";')
     expect(src).toContain("__omlLegacyPrefix")
     expect(src).toContain("OML fork · subagent-magazine")
+  })
+
+  test("标题兜底：裸 agent 名换成 前缀+短 id，且不残留旧兜底", () => {
+    const { src } = patchMagazine(MAG_SRC)
+    expect(src).toContain("function omlDisplayTitle")
+    expect(src).not.toContain("entry.title || entry.agent")
+    expect(src).not.toContain('child.title ?? child.agent ?? ""')
+    expect(src).toContain("omlDisplayTitle(entry)")
+    expect(src).toContain("omlDisplayTitle(child)")
+  })
+
+  test("假时长：扫描补出的完成条目不再显示 0.0Xs", () => {
+    const { src } = patchMagazine(MAG_SRC)
+    expect(src).not.toContain("elapsed() >= 2e3 || entry.endedAt !== void 0")
   })
 
   test("绝不迁 session_data：迁移块里无 session_data 字样", () => {
@@ -43,6 +61,10 @@ describe("magazine 补丁", () => {
     const twice = patchMagazine(once)
     expect(twice.changes["mag.prefixDecl"]).toBe(0)
     expect(twice.changes["mag.migration"]).toBe(0)
+    expect(twice.changes["mag.titleHelper"]).toBe(0)
+    expect(twice.changes["mag.titleFallback"]).toBe(0)
+    expect(twice.changes["mag.childTitleFallback"]).toBe(0)
+    expect(twice.changes["mag.timeHide"]).toBe(0)
     expect(twice.src).toBe(once)
   })
 
@@ -78,7 +100,7 @@ describe("visual-cache 补丁", () => {
 
 describe("元信息", () => {
   test("版本与包名对齐运行版本", () => {
-    expect(PATCH_META.magazine.upstreamVersion).toBe("1.5.2")
-    expect(PATCH_META["visual-cache"].upstreamVersion).toBe("1.6.2")
+    expect(PATCH_META.magazine.upstreamVersion).toBe("1.7.4")
+    expect(PATCH_META["visual-cache"].upstreamVersion).toBe("1.7.5")
   })
 })
