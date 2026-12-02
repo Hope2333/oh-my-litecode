@@ -23,6 +23,11 @@ describe("magazine 补丁", () => {
     expect(changes["mag.timeHide"]).toBe(2)
     expect(changes["mag.langHelper"]).toBe(1)
     expect(changes["mag.langGlobal"]).toBe(1)
+    expect(changes["mag.langCmdTitle"]).toBe(1)
+    expect(changes["mag.langCmdValue"]).toBe(1)
+    expect(changes["mag.langCmdSlash"]).toBe(1)
+    expect(changes["mag.langCmdDesc"]).toBe(1)
+    expect(changes["mag.langCrossWrite"]).toBe(1)
     expect(src).toContain('var KV_PREFIX = "oml_subagent_magazine";')
     expect(src).toContain("__omlLegacyPrefix")
     expect(src).toContain("OML fork · subagent-magazine")
@@ -69,6 +74,8 @@ describe("magazine 补丁", () => {
     expect(twice.changes["mag.timeHide"]).toBe(0)
     expect(twice.changes["mag.langHelper"]).toBe(0)
     expect(twice.changes["mag.langGlobal"]).toBe(0)
+    expect(twice.changes["mag.langCmdTitle"]).toBe(0)
+    expect(twice.changes["mag.langCrossWrite"]).toBe(0)
     expect(twice.src).toBe(once)
   })
 
@@ -82,6 +89,22 @@ describe("magazine 补丁", () => {
   })
 })
 
+describe("语言命令合并", () => {
+  test("magazine 是唯一入口，并同时写两个面板的 KV", () => {
+    const { src } = patchMagazine(MAG_SRC)
+    expect(src).toContain('title: "OML: Language"')
+    expect(src).toContain('api.kv.set("oml_cache_panel.lang", l)')
+    expect(src).not.toContain('title: "SubAgent Magazine: Language"')
+    expect(src).not.toContain('value: "subagent-lang"')
+  })
+  test("visual-cache 不再注册重复命令，并轮询共享 KV", () => {
+    const { src } = patchVisualCache(VC_SRC)
+    expect(src).toContain('.filter((c) => c.value !== "cache.lang")')
+    expect(src).toContain("__omlLangTimer")
+    expect(src).toContain("setLangCode(__omlSaved)")
+  })
+})
+
 describe("visual-cache 补丁", () => {
   test("3 处前缀 + 1 处 session key 全替换", () => {
     const { src, changes } = patchVisualCache(VC_SRC)
@@ -89,6 +112,9 @@ describe("visual-cache 补丁", () => {
     expect(changes["vc.sessionKey"]).toBe(1)
     expect(changes["vc.langHelper"]).toBe(1)
     expect(changes["vc.langGlobal"]).toBe(1)
+    expect(changes["vc.langCmdOpen"]).toBe(1)
+    expect(changes["vc.langCmdFilter"]).toBe(1)
+    expect(changes["vc.langWatch"]).toBe(1)
     expect(src).not.toContain('const KV_PREFIX = "cache_panel";')
     expect(src).not.toContain('"cache_panel.session"')
     expect(src).toContain('const KV_PREFIX = "oml_cache_panel";')
@@ -102,6 +128,9 @@ describe("visual-cache 补丁", () => {
     expect(twice.changes["vc.prefixDecl"]).toBe(0)
     expect(twice.changes["vc.langHelper"]).toBe(0)
     expect(twice.changes["vc.langGlobal"]).toBe(0)
+    expect(twice.changes["vc.langCmdOpen"]).toBe(0)
+    expect(twice.changes["vc.langCmdFilter"]).toBe(0)
+    expect(twice.changes["vc.langWatch"]).toBe(0)
     expect(twice.src).toBe(once)
   })
 })

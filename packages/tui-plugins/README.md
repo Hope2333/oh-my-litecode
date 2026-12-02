@@ -52,7 +52,7 @@ bun packages/tui-plugins/sync.ts --revert   # 从 .oml-orig 还原上游
 
 两个面板都是 OML 自维护分支，内置 **zh / en / ja / ko** 四语言。语言解析优先级：
 
-1. 插件自己的 KV 覆盖（`oml_subagent_magazine.lang` / `oml_cache_panel.lang`，由面板的 Language / Switch Language 命令写入）
+1. 插件自己的 KV 覆盖（`oml_subagent_magazine.lang` / `oml_cache_panel.lang`，由**唯一的全局命令 `OML: Language`** 同时写入两个面板）
 2. `~/.config/opencode/oml.json` 的 `language`（CLI `omo settings` 改一处，两个面板同时跟随；支持 `en-US` 这类带地区的值，取主语言）
 3. 系统 `Intl` locale
 4. 兜底 `en`

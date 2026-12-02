@@ -150,7 +150,35 @@ export function patchMagazine(input: string): PatchResult {
   src = r.src
   changes["mag.langGlobal"] = r.count
 
-  // 6) fork 版本标记（toast），仅替换展示字符串，不动 id
+  // 6) 语言命令合并：只保留一个全局 `OML: Language`，同时写两个面板的 KV。
+  if (!src.includes('title: "OML: Language"')) {
+    r = replaceAll(src, 'title: "SubAgent Magazine: Language",', 'title: "OML: Language",')
+    src = r.src
+    changes["mag.langCmdTitle"] = r.count
+    r = replaceAll(src, 'value: "subagent-lang",', 'value: "oml-language",')
+    src = r.src
+    changes["mag.langCmdValue"] = r.count
+    r = replaceAll(src, 'name: "subagent-lang"', 'name: "oml-lang"')
+    src = r.src
+    changes["mag.langCmdSlash"] = r.count
+    r = replaceAll(src, 'description: "Switch display language (\\u4E2D\\u6587 / English)",', 'description: "Switch display language for OML panels (\\u4E2D\\u6587 / English / \\u65E5\\u672C\\u8A9E / \\uD55C\\uAD6D\\uC5B4)",')
+    src = r.src
+    changes["mag.langCmdDesc"] = r.count
+  } else {
+    changes["mag.langCmdTitle"] = 0
+    changes["mag.langCmdValue"] = 0
+    changes["mag.langCmdSlash"] = 0
+    changes["mag.langCmdDesc"] = 0
+  }
+  if (!src.includes('api.kv.set("oml_cache_panel.lang"')) {
+    r = replaceAll(src, "api.kv.set(`${KV_PREFIX}.lang`, l);", "api.kv.set(`${KV_PREFIX}.lang`, l);\n          api.kv.set(\"oml_cache_panel.lang\", l);")
+    src = r.src
+    changes["mag.langCrossWrite"] = r.count
+  } else {
+    changes["mag.langCrossWrite"] = 0
+  }
+
+  // 7) fork 版本标记（toast），仅替换展示字符串，不动 id
   r = replaceAll(src, "opencode-subagent-magazine v${PLUGIN_VERSION}", "OML fork · subagent-magazine v${PLUGIN_VERSION}")
   src = r.src
   changes["mag.versionToast"] = r.count
@@ -190,6 +218,38 @@ export function patchVisualCache(input: string): PatchResult {
   src = r.src
   changes["vc.langGlobal"] = r.count
 
+  // 语言命令合并：magazine 的全局 `OML: Language` 是唯一入口，VC 不再重复注册。
+  if (!src.includes('c.value !== "cache.lang"')) {
+    r = replaceAll(src, "api.command?.register(() => [{", "api.command?.register(() => ([{")
+    src = r.src
+    changes["vc.langCmdOpen"] = r.count
+    r = replaceAll(src, "  }]);\n};\nvar mod = {", '  }]).filter((c) => c.value !== "cache.lang"));\n};\nvar mod = {')
+    src = r.src
+    changes["vc.langCmdFilter"] = r.count
+  } else {
+    changes["vc.langCmdOpen"] = 0
+    changes["vc.langCmdFilter"] = 0
+  }
+
+  // 实时跟随：轮询共享 KV（magazine 的全局命令写入 `oml_cache_panel.lang`）。
+  if (!src.includes("__omlLangTimer")) {
+    const watch = `  try {
+    const __omlLangTimer = setInterval(() => {
+      try {
+        const __omlSaved = api.kv.get(\`\${KV_PREFIX}.lang\`);
+        if (typeof __omlSaved === "string" && __omlSaved !== langCode() && LANG_META.some((m) => m.code === __omlSaved)) setLangCode(__omlSaved);
+      } catch {}
+    }, 1000);
+    onCleanup2(() => clearInterval(__omlLangTimer));
+  } catch {}
+`
+    r = replaceAll(src, "  const [langCode, setLangCode] = createSignal2(INIT_LANG);\n", "  const [langCode, setLangCode] = createSignal2(INIT_LANG);\n" + watch)
+    src = r.src
+    changes["vc.langWatch"] = r.count
+  } else {
+    changes["vc.langWatch"] = 0
+  }
+
   return { src, changes }
 }
 
@@ -207,11 +267,15 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
     if (output.includes("entry.title || entry.agent")) problems.push("magazine 仍有裸 agent 名兜底")
     if (output.includes("elapsed() >= 2e3 || entry.endedAt !== void 0")) problems.push("magazine 仍有假时长条件")
     if (!output.includes("function omlGlobalLang")) problems.push("magazine 缺全局语言 helper")
+    if (!output.includes('title: "OML: Language"')) problems.push("magazine 缺全局语言命令")
+    if (!output.includes('api.kv.set("oml_cache_panel.lang"')) problems.push("magazine 语言命令未同步 visual-cache")
   } else {
     if (output.includes(`"${VC_LEGACY_PREFIX}.session"`)) problems.push("visual-cache 仍有旧 session key")
     if (output.includes(`const KV_PREFIX = "${VC_LEGACY_PREFIX}";`)) problems.push("visual-cache 仍有旧前缀")
     if (!output.includes('id: "opencode-visual-cache"')) problems.push("visual-cache slot id 被改")
     if (!output.includes("function omlGlobalLang")) problems.push("visual-cache 缺全局语言 helper")
+    if (!output.includes('c.value !== "cache.lang"')) problems.push("visual-cache 仍注册重复语言命令")
+    if (!output.includes("__omlLangTimer")) problems.push("visual-cache 缺语言实时跟随")
   }
   return { ok: problems.length === 0, problems }
 }
