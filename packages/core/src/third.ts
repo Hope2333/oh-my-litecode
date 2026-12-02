@@ -270,7 +270,8 @@ export async function runThirdUpgrade(opts: ThirdUpgradeOptions): Promise<{ resu
     const entry = ledger.entries[system]
     const installed = (await installedFromDisk(system)) ?? entry?.installed
     const npm = THIRD_SYSTEMS.find((t) => t.name === system)?.npm ?? system
-    const latest = (await fetchLatest(npm)) ?? entry?.latest
+    // fork 版与未安装项都不需要 npm 版本：直接跳过网络请求（升级测试曾因此超时）。
+    const latest = forkManaged || missing ? entry?.latest : ((await fetchLatest(npm)) ?? entry?.latest)
     // fork 版固定到仓内 bundle：不追 npm 新版（追新版会重装上游、冲掉补丁）。
     // fork 的「升级」= 重放 OML 补丁（幂等自愈），命令走 forkSyncCommand。
     const upgradable = forkManaged ? false : !missing && needsUpgrade({ installed, latest, checkedAt: 0 } as ThirdEntry)

@@ -59,6 +59,45 @@ const VC_NEW_PREFIX = "oml_cache_panel"
  * `exp t64` / `gen t70←t64` 同构；有 title 时原样返回（OML 标题优先）。
  */
 const MAG_TITLE_HELPER = `
+function omlStatusPrefix(e) {
+  if (e.status === "error") return "\\u5931\\u8D25 ";      // 失败
+  if (e.status === "cancelled") return "\\u53D6\\u6D88 ";  // 取消
+  if (e.status === "running" || e.status === "cancel_requested") return "\\u8FD0\\u884C "; // 运行
+  return "";
+}
+var __omlTaskCache = { at: 0, bySession: new Map(), byId: new Map() };
+function omlTaskIndex() {
+  const now = Date.now();
+  if (now - __omlTaskCache.at < 3000) return __omlTaskCache;
+  const fs = process.getBuiltinModule("node:fs");
+  const os = process.getBuiltinModule("node:os");
+  const path = process.getBuiltinModule("node:path");
+  const dir = process.env.OML_STATE_DIR || path.join(os.homedir(), ".local/state/oml");
+  const data = JSON.parse(fs.readFileSync(path.join(dir, "tasks.json"), "utf8"));
+  const list = data && data.tasks ? Object.values(data.tasks) : (Array.isArray(data) ? data : []);
+  const bySession = new Map(); const byId = new Map();
+  for (const t of list) if (t && t.id) byId.set(t.id, t);
+  for (const t of list) if (t && t.sessionId) bySession.set(t.sessionId, t);
+  __omlTaskCache = { at: now, bySession, byId };
+  return __omlTaskCache;
+}
+function omlTaskTag(e) {
+  try {
+    if (!e.sessionId) return "";
+    const idx = omlTaskIndex();
+    const task = idx.bySession.get(e.sessionId);
+    if (!task) return "";
+    const parent = task.parentId ? idx.byId.get(task.parentId) : void 0;
+    if (parent && parent.kind === "team") {
+      const role = (parent.members || []).find((m) => m && m.taskId === task.id)?.role;
+      return "[\\u961F" + (role ? ":" + role : "") + "] "; // 队
+    }
+    if (task.parentId) return "[\\u5D4C] "; // 嵌
+    return "";
+  } catch {
+    return "";
+  }
+}
 function omlDisplayTitle(e) {
   var t = e && e.title ? String(e.title) : "";
   if (t !== "") return t;
@@ -128,11 +167,10 @@ export function patchMagazine(input: string): PatchResult {
   src = r.src
   changes["mag.childTitleFallback"] = r.count
 
-  // 4) 执行时间对齐：上游对「扫描补出的完成条目」用 now 同时填 startedAt/endedAt，
-  //    于是所有条目都显示 0.0Xs 假时长。无真实起止就不显示时长。
-  r = replaceAll(src, "elapsed() >= 2e3 || entry.endedAt !== void 0", "elapsed() >= 2e3")
+  // 4) 执行时间：去掉上游「>=2s 或已结束才显示」的门槛，运行中也实时显示。
+  r = replaceAll(src, "elapsed() >= 2e3 || entry.endedAt !== void 0", "true")
   src = r.src
-  changes["mag.timeHide"] = r.count
+  changes["mag.timeAlways"] = r.count
 
   // 5) 全局语言：跟随 oml.json 的 language（KV 覆盖优先，其次全局，最后系统 locale）
   if (!src.includes("function omlGlobalLang")) {
@@ -178,7 +216,76 @@ export function patchMagazine(input: string): PatchResult {
     changes["mag.langCrossWrite"] = 0
   }
 
-  // 7) fork 版本标记（toast），仅替换展示字符串，不动 id
+  // 7) 状态/组标签进标题前缀（OML 子代理组/嵌套可视）
+  if (!src.includes("omlStatusPrefix(entry) +")) {
+    r = replaceAll(src, "const text = omlDisplayTitle(entry);", "const text = omlStatusPrefix(entry) + omlTaskTag(entry) + omlDisplayTitle(entry);")
+    src = r.src
+    changes["mag.statusPrefix"] = r.count
+  } else {
+    changes["mag.statusPrefix"] = 0
+  }
+
+  // 8) 子会话扫描补全真实时间/上下文/成本/模型（child.time.* 才是 SDK 字段）
+  const childFixes: Array<[string, string, string]> = [
+    ["startedAt: child.timeCreated ?? Date.now(),", "startedAt: child.time?.created ?? child.timeCreated ?? (() => { try { return props.api.session.get(child.id)?.time?.created; } catch { return void 0; } })() ?? Date.now(),", "mag.childStartedAt"],
+    ["endedAt: finished ? child.timeIdle : void 0,", "endedAt: finished ? (child.time?.updated ?? child.timeIdle) : void 0,", "mag.childEndedAt"],
+    ["tokens: child.tokens,", "tokens: child.tokens ?? props.api.usage.readSessionTokens(child.id),", "mag.childTokens"],
+    ["cost: child.cost,", "cost: child.cost ?? props.api.usage.readSessionCost(child.id),", "mag.childCost"],
+    ["model: child.model,", "model: child.model ?? props.api.usage.readSessionModel(child.id),", "mag.childModel"],
+  ]
+  for (const [from, to, key] of childFixes) {
+    if (src.includes(to)) { changes[key] = 0; continue }
+    r = replaceAll(src, from, to)
+    src = r.src
+    changes[key] = r.count
+  }
+
+
+  // 10) 工具条目时间：用 part.state.time.start/end（真实起止），并补上下文
+  const toolFixes: Array<[string, string, string]> = [
+    ["startedAt: existing?.startedAt || partial.startedAt || now,", "startedAt: minDefined(existing?.startedAt, partial.startedAt) ?? now,", "mag.upsertStarted"],
+    ["endedAt: ended ? existing?.endedAt ?? partial.endedAt ?? now : void 0", "endedAt: ended ? partial.endedAt ?? existing?.endedAt ?? now : void 0", "mag.upsertEnded"],
+    ["endedAt: ended ? base.endedAt ?? incoming.endedAt ?? Date.now() : void 0,", "endedAt: ended ? incoming.endedAt ?? base.endedAt ?? Date.now() : void 0,", "mag.mergeEnded"],
+  ]
+  for (const [from, to, key] of toolFixes) {
+    if (src.includes(to)) { changes[key] = 0; continue }
+    r = replaceAll(src, from, to)
+    src = r.src
+    changes[key] = r.count
+  }
+  const toolUpsertFrom = `      upsertEntry({
+        id,
+        title,
+        agent,
+        prompt,
+        sessionId: subSid,
+        status,
+        origin: "tool",
+        background: isBackgroundInput(input)
+      });`
+  const toolUpsertTo = `      upsertEntry({
+        id,
+        title,
+        agent,
+        prompt,
+        sessionId: subSid,
+        status,
+        startedAt: st?.time?.start ?? void 0,
+        endedAt: status === "running" ? void 0 : st?.time?.end ?? void 0,
+        tokens: subSid ? props.api.usage.readSessionTokens(subSid) : void 0,
+        cost: subSid ? props.api.usage.readSessionCost(subSid) : void 0,
+        origin: "tool",
+        background: isBackgroundInput(input)
+      });`
+  if (!src.includes("startedAt: st?.time?.start")) {
+    r = replaceAll(src, toolUpsertFrom, toolUpsertTo)
+    src = r.src
+    changes["mag.toolPartTime"] = r.count
+  } else {
+    changes["mag.toolPartTime"] = 0
+  }
+
+  // 11) fork 版本标记（toast），仅替换展示字符串，不动 id
   r = replaceAll(src, "opencode-subagent-magazine v${PLUGIN_VERSION}", "OML fork · subagent-magazine v${PLUGIN_VERSION}")
   src = r.src
   changes["mag.versionToast"] = r.count
@@ -269,6 +376,11 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
     if (!output.includes("function omlGlobalLang")) problems.push("magazine 缺全局语言 helper")
     if (!output.includes('title: "OML: Language"')) problems.push("magazine 缺全局语言命令")
     if (!output.includes('api.kv.set("oml_cache_panel.lang"')) problems.push("magazine 语言命令未同步 visual-cache")
+    if (!output.includes("omlStatusPrefix")) problems.push("magazine 缺状态前缀")
+    if (!output.includes("omlTaskTag")) problems.push("magazine 缺组/嵌套标签")
+    if (!output.includes("child.time?.created")) problems.push("magazine 子会话未补真实开始时间")
+    if (!output.includes("props.api.usage.readSessionTokens(child.id)")) problems.push("magazine 子会话未补上下文")
+    if (!output.includes("startedAt: st?.time?.start")) problems.push("magazine 工具条目缺真实时间")
   } else {
     if (output.includes(`"${VC_LEGACY_PREFIX}.session"`)) problems.push("visual-cache 仍有旧 session key")
     if (output.includes(`const KV_PREFIX = "${VC_LEGACY_PREFIX}";`)) problems.push("visual-cache 仍有旧前缀")
