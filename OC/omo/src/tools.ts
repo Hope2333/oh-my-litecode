@@ -69,7 +69,8 @@ import {
   topMemories,
   expire,
   isTerminal,
-  buildCompletionNotice,
+  buildBatchCompleteNotice,
+  buildFailureNotice,
   readSources,
   scanSlop,
   summarizeSlop,
@@ -373,21 +374,32 @@ function runChild(
   // 定义在 IIFE 之外：失败路径的 .catch 也要能调用。
   const notifyCompletion = (status: "done" | "failed", error?: string): void => {
     if (opts?.background !== true || opts.parentSessionId === undefined) return
-    const remaining = allTasks(state.store).filter(
-      (t) => t.parentId === task.parentId && !isTerminal(t.status),
-    ).length
+    const siblings = allTasks(state.store).filter((t) => t.parentId === task.parentId)
+    const remaining = siblings.filter((t) => !isTerminal(t.status)).length
+    // 失败立即报（短告警）；成功保持静默，等同批全部结束后发一条汇总。
+    if (status === "failed") {
+      state.notifyParent(
+        opts.parentSessionId,
+        task.id,
+        buildFailureNotice({ task: { id: task.id, ...(error === undefined ? {} : { error }) }, remaining }),
+      )
+      return
+    }
+    if (remaining !== 0) return
+    // 只列「本批」近期完成的兄弟，避免把很久以前的历史任务也列进来。
+    const BATCH_WINDOW_MS = 10 * 60_000
+    const now = Date.now()
+    const batch = siblings.filter((t) => isTerminal(t.status) && now - t.updatedAt <= BATCH_WINDOW_MS)
+    const ids = batch.map((t) => t.id)
+    const failedIds = batch.filter((t) => t.status === "failed").map((t) => t.id)
+    const startedAtMin = Math.min(...batch.map((t) => t.createdAt))
     state.notifyParent(
       opts.parentSessionId,
-      task.id,
-      buildCompletionNotice({
-        task: {
-          id: task.id,
-          description: task.description,
-          status,
-          ...(error === undefined ? {} : { error }),
-          durationMs: Date.now() - startedAt,
-        },
-        remaining,
+      `batch:${task.parentId ?? "root"}`,
+      buildBatchCompleteNotice({
+        ids,
+        failedIds,
+        ...(Number.isFinite(startedAtMin) ? { durationMs: Date.now() - startedAtMin } : {}),
       }),
     )
   }

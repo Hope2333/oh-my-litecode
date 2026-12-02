@@ -973,7 +973,7 @@ describe("任务续接", () => {
     expect(typeof second === "string" ? second : second.output).toContain("并发已达上限")
   })
 
-  test("后台任务完成会唤醒父会话（合并窗口后一次）", async () => {
+  test("后台任务单条完成：成功只在同批结束时汇总一次", async () => {
     const client = fakeClient()
     const hooks = await createHostCore(
       { directory: dir, client },
@@ -987,8 +987,10 @@ describe("任务续接", () => {
     await Bun.sleep(150)
     expect(client.notified.length).toBe(1)
     expect(client.notified[0]!.sessionId).toBe("ses_parent")
+    expect(client.notified[0]!.text).toContain("[后台完成]")
+    expect(client.notified[0]!.text).toContain("完成 1")
     expect(client.notified[0]!.text).toContain("t1")
-    expect(client.notified[0]!.text).toContain("后台通知测试任务描述")
+    expect(client.notified[0]!.text).not.toContain("后台通知测试任务描述")
     expect(client.notified[0]!.noReply).toBe(false)
   })
 
@@ -1009,6 +1011,7 @@ describe("任务续接", () => {
     )
     await Bun.sleep(250)
     expect(client.notified.length).toBe(1)
+    expect(client.notified[0]!.text).toContain("完成 2")
     expect(client.notified[0]!.text).toContain("t1")
     expect(client.notified[0]!.text).toContain("t2")
   })

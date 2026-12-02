@@ -2,24 +2,16 @@
  * 后台任务完成通知 —— 纯函数，零 IO。
  *
  * 为什么需要：`omo_task action=run background=true` 是 fire-and-forget，父代理回合结束后
- * 子任务才完成。若不唤醒父会话，用户只能干等或手动问。原版 OMO 用「事件检测 + 去重合并 +
- * 短延迟批量唤醒」解决（分组响应，不是逐条立即响应）：完成通知先入队，短窗口内多条合并成
- * 一次父会话唤醒。这里只保留必要模板与合并逻辑，宿主接线在 OC/omo/src/host.ts。
+ * 子任务才完成。若不唤醒父会话，用户只能干等或手动问。
  *
- * 纪律：通知只是提醒，不替父代理下结论；失败任务必须显式列出错误，不粉饰。
+ * 通知纪律（2026-11-23 按用户反馈收紧）：
+ * - **成功不逐条报**：同批还有任务在跑时保持静默，只在同批全部结束时发一条汇总。
+ * - **失败立即报**：失败必须马上知道，且只带 id + 错误首行，不带任务描述。
+ * - 通知只是提醒，不替父代理下结论；失败不粉饰。
+ * 合批/去重与延迟窗口由宿主 `HostState.notifyParent` 负责，这里只产文本。
  */
 
 export type NotifyTaskStatus = "done" | "failed"
-
-export interface NotifyTask {
-  id: string
-  description: string
-  status: NotifyTaskStatus
-  /** 失败原因（status=failed 时通常有）。 */
-  error?: string
-  /** 本次执行耗时（毫秒）。 */
-  durationMs: number
-}
 
 /** 人类可读耗时：3m12s / 1h2m3s / 0s。 */
 export function formatDuration(ms: number): string {
@@ -32,26 +24,41 @@ export function formatDuration(ms: number): string {
   return `${s}s`
 }
 
+/** 压成单行并截断，避免把整份任务 brief 塞进上下文。 */
+export function oneLine(text: string, max = 120): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  if (flat.length <= max) return flat
+  return `${flat.slice(0, max)}…`
+}
+
 /**
- * 单条完成通知。`remaining` = 同一父任务下仍在跑的任务数（0 = 全部完成）。
- * 通知里明确「不要轮询」，把节奏判断交还模型。
+ * 失败通知：立即发，短。`remaining` = 同父下仍在跑的任务数。
+ * 刻意不带任务描述（那通常是整份 brief），只给 id 与错误首行。
  */
-export function buildCompletionNotice(input: { task: NotifyTask; remaining: number }): string {
-  const { task, remaining } = input
-  const ok = task.status === "done"
-  const header = ok ? "[后台任务完成]" : "[后台任务失败]"
-  const statusLine = ok ? "完成" : `失败：${task.error ?? "未知错误"}`
-  const tail =
-    remaining === 0
-      ? "所有后台任务已完成。下一步：用 `omo_task action=status` 查看结果，或 `action=resume` 续接失败任务。"
-      : `仍有 ${remaining} 个后台任务在跑，全部完成后会再通知；不要轮询，继续干别的。`
-  return [
-    "<system-reminder>",
-    `${header} ${task.id} · ${task.description}`,
-    `- 状态：${statusLine}`,
-    `- 用时：${formatDuration(task.durationMs)}`,
-    `- ${tail}`,
-    `- 取结果：\`omo_task action=status taskId=${task.id}\``,
-    "</system-reminder>",
-  ].join("\n")
+export function buildFailureNotice(input: { task: { id: string; error?: string }; remaining: number }): string {
+  const err = oneLine(input.task.error ?? "未知错误")
+  const tail = input.remaining > 0 ? `（还有 ${input.remaining} 个在跑）` : "（同批已结束）"
+  return `<system-reminder>[后台失败] ${input.task.id} · ${err}${tail}</system-reminder>`
+}
+
+/**
+ * 同批全部结束时的汇总通知：一条，不带描述。
+ * `ids` 建议由调用方按「近期完成」过滤后传入，避免列出历史任务；
+ * 超过 8 个只报数量，不列 id。
+ */
+export function buildBatchCompleteNotice(input: {
+  ids: string[]
+  failedIds: string[]
+  durationMs?: number
+}): string {
+  const done = input.ids.length - input.failedIds.length
+  const ids = input.ids.length > 8 ? "" : `（${input.ids.join(" ")}）`
+  const fail =
+    input.failedIds.length > 0 ? `，失败 ${input.failedIds.length}（${input.failedIds.join(" ")}）` : ""
+  const dur = input.durationMs === undefined ? "" : ` · 用时 ${formatDuration(input.durationMs)}`
+  const next =
+    input.failedIds.length > 0
+      ? `；取失败结果 omo_task action=status taskId=${input.failedIds[0] ?? ""}，可 action=resume`
+      : "；取结果 omo_task action=status"
+  return `<system-reminder>[后台完成] 同批结束：完成 ${done}${fail}${ids}${dur}${next}</system-reminder>`
 }

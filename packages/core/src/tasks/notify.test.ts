@@ -1,13 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { buildCompletionNotice, formatDuration, type NotifyTask } from "./notify.ts"
-
-const done = (over: Partial<NotifyTask> = {}): NotifyTask => ({
-  id: "t55",
-  description: "研究主题 005：赤拟谷盗成虫神经发生",
-  status: "done",
-  durationMs: 192_000,
-  ...over,
-})
+import { buildBatchCompleteNotice, buildFailureNotice, formatDuration, oneLine } from "./notify.ts"
 
 describe("formatDuration", () => {
   test("秒/分/时", () => {
@@ -21,37 +13,52 @@ describe("formatDuration", () => {
   })
 })
 
-describe("buildCompletionNotice", () => {
-  test("完成 + 仍有剩余：含 id/描述/用时/不要轮询", () => {
-    const text = buildCompletionNotice({ task: done(), remaining: 2 })
-    expect(text).toContain("[后台任务完成]")
-    expect(text).toContain("t55")
-    expect(text).toContain("研究主题 005")
-    expect(text).toContain("用时：3m12s")
-    expect(text).toContain("仍有 2 个后台任务在跑")
-    expect(text).toContain("不要轮询")
-    expect(text).toContain("omo_task action=status taskId=t55")
-    expect(text.startsWith("<system-reminder>")).toBe(true)
-    expect(text.endsWith("</system-reminder>")).toBe(true)
+describe("oneLine", () => {
+  test("压空白并截断", () => {
+    expect(oneLine("a\n\n b\tc")).toBe("a b c")
+    const long = "x".repeat(200)
+    expect(oneLine(long, 120).length).toBe(121)
+    expect(oneLine(long, 120).endsWith("…")).toBe(true)
   })
+})
 
-  test("全部完成：明确提示下一步", () => {
-    const text = buildCompletionNotice({ task: done(), remaining: 0 })
-    expect(text).toContain("所有后台任务已完成")
+describe("buildFailureNotice", () => {
+  test("短告警：id + 错误首行 + 剩余，不含任务描述", () => {
+    const text = buildFailureNotice({
+      task: { id: "t112", error: "模型不可用\n第二行不该出现" },
+      remaining: 5,
+    })
+    expect(text).toBe("<system-reminder>[后台失败] t112 · 模型不可用 第二行不该出现（还有 5 个在跑）</system-reminder>")
+  })
+  test("无 error 时给「未知错误」；同批结束提示", () => {
+    const text = buildFailureNotice({ task: { id: "t3" }, remaining: 0 })
+    expect(text).toContain("未知错误")
+    expect(text).toContain("同批已结束")
+  })
+})
+
+describe("buildBatchCompleteNotice", () => {
+  test("全部成功：一条汇总，含数量与 id", () => {
+    const text = buildBatchCompleteNotice({ ids: ["t1", "t2", "t3"], failedIds: [] })
+    expect(text).toContain("[后台完成]")
+    expect(text).toContain("完成 3")
+    expect(text).toContain("t1 t2 t3")
+    expect(text).not.toContain("失败")
+  })
+  test("含失败：列出失败 id 并给 resume 指引", () => {
+    const text = buildBatchCompleteNotice({ ids: ["t1", "t2"], failedIds: ["t2"] })
+    expect(text).toContain("完成 1")
+    expect(text).toContain("失败 1（t2）")
     expect(text).toContain("action=resume")
   })
-
-  test("失败：显式列出错误，不粉饰", () => {
-    const text = buildCompletionNotice({
-      task: done({ status: "failed", error: "模型不可用" }),
-      remaining: 1,
-    })
-    expect(text).toContain("[后台任务失败]")
-    expect(text).toContain("失败：模型不可用")
+  test("超过 8 个只报数量不列 id", () => {
+    const ids = Array.from({ length: 9 }, (_, i) => `t${i + 1}`)
+    const text = buildBatchCompleteNotice({ ids, failedIds: [] })
+    expect(text).toContain("完成 9")
+    expect(text).not.toContain("t1 t2")
   })
-
-  test("失败无 error 时给出「未知错误」", () => {
-    const text = buildCompletionNotice({ task: done({ status: "failed" }), remaining: 0 })
-    expect(text).toContain("失败：未知错误")
+  test("带总用时", () => {
+    const text = buildBatchCompleteNotice({ ids: ["t1"], failedIds: [], durationMs: 192_000 })
+    expect(text).toContain("用时 3m12s")
   })
 })
