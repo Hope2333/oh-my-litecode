@@ -115,6 +115,11 @@ export type OmoHostOptions = {
   mcpDefs?: Record<string, McpDef>
   /** 宿主配置路径（回写 enabled 用；测试注入临时文件，默认真实配置）。 */
   hostConfigPath?: string
+  /**
+   * 后台任务完成通知的合并窗口（毫秒，默认 1500）。同一父会话在此窗口内的多条完成
+   * 合并成一次唤醒，避免逐条轰炸（对齐原版 OMO 的分组响应）。
+   */
+  notifyDebounceMs?: number
 }
 
 /** 宿主真正需要的东西，比 PluginInput 窄，因此可以在测试里直接造。 */
@@ -257,6 +262,10 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
 
   const sessionImages = new Set<string>()
 
+  // 后台完成通知：按父会话聚合并延迟 flush（分组响应）。timer 不阻止进程退出。
+  const noticeQueue = new Map<string, Map<string, string>>()
+  const noticeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
   const state: HostState = {
     config,
     skills,
@@ -357,6 +366,31 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
         "utf8",
       )
       return path
+    },
+    notifyParent(sessionId: string, taskId: string, text: string) {
+      const bucket = noticeQueue.get(sessionId) ?? new Map<string, string>()
+      bucket.set(taskId, text)
+      noticeQueue.set(sessionId, bucket)
+      if (noticeTimers.has(sessionId)) return
+      const timer = setTimeout(() => {
+        noticeTimers.delete(sessionId)
+        const pending = noticeQueue.get(sessionId)
+        noticeQueue.delete(sessionId)
+        if (pending === undefined || pending.size === 0) return
+        const merged = [...pending.values()].join("\n\n")
+        const notify = state.client.notifyParentSession
+        if (notify === undefined) {
+          // OC2 的 V2 唤醒路径尚未真机验证；缺失时静默跳过，不假装通知成功。
+          return
+        }
+        void notify
+          .call(state.client, { sessionId, text: merged, noReply: false })
+          .catch((err: unknown) => {
+            console.warn(`[omo] 父会话唤醒失败: ${err instanceof Error ? err.message : String(err)}`)
+          })
+      }, options.notifyDebounceMs ?? 1500)
+      timer.unref?.()
+      noticeTimers.set(sessionId, timer)
     },
     getGoal: () => goal,
     async setGoal(text: string) {

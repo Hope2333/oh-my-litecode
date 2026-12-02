@@ -17,6 +17,7 @@ type FakeClient = TaskClient & {
   renamed: Array<{ sessionId: string; title: string }>
   aborted: string[]
   prompts: Array<{ sessionId: string; agent?: string; model?: { providerID: string; modelID: string }; text: string }>
+  notified: Array<{ sessionId: string; text: string; noReply?: boolean }>
 }
 
 function fakeClient(opts: { hang?: boolean } = {}): FakeClient {
@@ -25,12 +26,17 @@ function fakeClient(opts: { hang?: boolean } = {}): FakeClient {
   const renamed: Array<{ sessionId: string; title: string }> = []
   const aborted: string[] = []
   const prompts: Array<{ sessionId: string; agent?: string; model?: { providerID: string; modelID: string }; text: string }> = []
+  const notified: Array<{ sessionId: string; text: string; noReply?: boolean }> = []
   return {
     created,
     createdMeta,
     renamed,
     aborted,
     prompts,
+    notified,
+    async notifyParentSession({ sessionId, text, noReply }) {
+      notified.push({ sessionId, text, ...(noReply === undefined ? {} : { noReply }) })
+    },
     async createSession({ title, parentID }) {
       const id = `ses_${created.length + 1}_${title.length}`
       created.push(id)
@@ -966,6 +972,46 @@ describe("任务续接", () => {
       toolCtx(),
     )
     expect(typeof second === "string" ? second : second.output).toContain("并发已达上限")
+  })
+
+  test("后台任务完成会唤醒父会话（合并窗口后一次）", async () => {
+    const client = fakeClient()
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 30 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    await task.execute(
+      { action: "run", task: "后台通知测试任务描述", category: "quick", background: true },
+      toolCtx("ses_parent"),
+    )
+    await Bun.sleep(150)
+    expect(client.notified.length).toBe(1)
+    expect(client.notified[0]!.sessionId).toBe("ses_parent")
+    expect(client.notified[0]!.text).toContain("t1")
+    expect(client.notified[0]!.text).toContain("后台通知测试任务描述")
+    expect(client.notified[0]!.noReply).toBe(false)
+  })
+
+  test("同一父会话的多条完成合并成一次唤醒", async () => {
+    const client = fakeClient()
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 60 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    await task.execute(
+      { action: "run", task: "合并通知任务一足够长的描述", category: "quick", background: true },
+      toolCtx("ses_p"),
+    )
+    await task.execute(
+      { action: "run", task: "合并通知任务二足够长的描述", category: "quick", background: true },
+      toolCtx("ses_p"),
+    )
+    await Bun.sleep(250)
+    expect(client.notified.length).toBe(1)
+    expect(client.notified[0]!.text).toContain("t1")
+    expect(client.notified[0]!.text).toContain("t2")
   })
 
   test("深度上限对带 parentId 的递归派发生效", async () => {

@@ -6,3 +6,4 @@ dist/
 *.bak
 *.bak-*
 .opencode-dream/
+.oml-check-surface/

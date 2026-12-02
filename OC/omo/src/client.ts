@@ -42,6 +42,11 @@ export type TaskClient = {
   }>>
   /** 删除会话及其数据。调用方必须先通过 PA 授权裁决。 */
   deleteSession(input: { sessionId: string; directory?: string }): Promise<void>
+  /**
+   * 唤醒父会话：注入一条提醒并触发父代理新回合（后台任务完成通知用）。
+   * 可选——OC2 的 V2 唤醒路径尚未真机验证，缺失时宿主静默跳过（不假装通知成功）。
+   */
+  notifyParentSession?(input: { sessionId: string; text: string; noReply?: boolean }): Promise<void>
 }
 
 function textOf(parts: ReadonlyArray<{ type: string }> | undefined): string {
@@ -108,6 +113,21 @@ export function sdkTaskClient(client: PluginInput["client"]): TaskClient {
 
     async abortSession({ sessionId }) {
       await client.session.abort({ path: { id: sessionId } })
+    },
+
+    /**
+     * 后台完成唤醒：用 promptAsync（不阻塞派发方），noReply 默认 false 让父代理真正接上这一回合。
+     * 与 sdk 1.19.5 的 SessionPromptAsyncData 对齐（body.noReply 可选）。
+     */
+    async notifyParentSession({ sessionId, text, noReply }) {
+      const res = await client.session.promptAsync({
+        path: { id: sessionId },
+        body: {
+          ...(noReply === undefined ? {} : { noReply }),
+          parts: [{ type: "text" as const, text }],
+        },
+      })
+      if (res.error !== undefined) throw new Error(`session.promptAsync 失败: ${summarize(res.error)}`)
     },
 
     async lastAssistantText({ sessionId }) {

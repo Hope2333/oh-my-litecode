@@ -102,6 +102,7 @@ function stubState(): HostState {
       return { path: "(bench)", changed: [] }
     },
     clearGoal: async () => false,
+    notifyParent() {},
   }
 }
 

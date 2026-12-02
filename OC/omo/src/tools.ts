@@ -69,6 +69,7 @@ import {
   topMemories,
   expire,
   isTerminal,
+  buildCompletionNotice,
   readSources,
   scanSlop,
   summarizeSlop,
@@ -156,6 +157,11 @@ export type HostState = {
   setGoal(text: string): Promise<Goal>
   clearGoal(): Promise<boolean>
   checkpoint(sessionId?: string): Promise<string>
+  /**
+   * 后台任务完成 → 入队通知父会话（按父会话去重合并，短延迟批量唤醒）。
+   * 原版 OMO 同款「分组响应」：多条完成合并成一次唤醒，避免逐条轰炸。
+   */
+  notifyParent(sessionId: string, taskId: string, text: string): void
 }
 
 /**
@@ -331,8 +337,39 @@ function runChild(
   state: HostState,
   task: TaskRecord,
   prompt: string,
-  opts?: { resumeSessionId?: string; parentSessionId?: string; title?: string; channel?: string },
+  opts?: {
+    resumeSessionId?: string
+    parentSessionId?: string
+    title?: string
+    channel?: string
+    /** true = 后台派发：完成/失败后唤醒父会话（前台由调用方直接拿返回值，无需通知）。 */
+    background?: boolean
+  },
 ): Promise<{ ok: boolean; text: string; status?: StatusLineInput }> {
+  const startedAt = Date.now()
+  // 后台派发完成通知：仅 background=true 且已知父会话时入队（前台调用方直接拿返回值）。
+  // 同父的未终态兄弟数用于模板里「仍有 N 个在跑」；合并/延迟由 HostState.notifyParent 负责。
+  // 定义在 IIFE 之外：失败路径的 .catch 也要能调用。
+  const notifyCompletion = (status: "done" | "failed", error?: string): void => {
+    if (opts?.background !== true || opts.parentSessionId === undefined) return
+    const remaining = allTasks(state.store).filter(
+      (t) => t.parentId === task.parentId && !isTerminal(t.status),
+    ).length
+    state.notifyParent(
+      opts.parentSessionId,
+      task.id,
+      buildCompletionNotice({
+        task: {
+          id: task.id,
+          description: task.description,
+          status,
+          ...(error === undefined ? {} : { error }),
+          durationMs: Date.now() - startedAt,
+        },
+        remaining,
+      }),
+    )
+  }
   return (async () => {
     const aff = affiliationOf(state.store, task)
     const title = sessionTitleOf(state.store, task, opts?.title)
@@ -407,6 +444,7 @@ function runChild(
     if (done.ok) {
       state.store = done.store
       state.saveTasks(state.store)
+      notifyCompletion(failed ? "failed" : "done", res.error)
     }
     const tail = tried.length > 1 ? `\n\n（模型链：${tried.join(" → ")}）` : ""
     const status: StatusLineInput = {
@@ -424,6 +462,7 @@ function runChild(
     if (failed.ok) {
       state.store = failed.store
       state.saveTasks(state.store)
+      notifyCompletion("failed", message)
     }
     const status: StatusLineInput = {
       id: task.id,
@@ -835,10 +874,11 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
         const channel = inheritedChannel(state.store, task)
         void runChild(state, task, args.task ?? "", {
           parentSessionId: ctx.sessionID,
+          background: true,
           ...(args.title === undefined ? {} : { title: args.title }),
           ...(channel === undefined ? {} : { channel }),
         })
-        return `已派发 ${task.id}（后台，标题 ${sessionTitleOf(state.store, task, args.title)}）。用 action=status taskId=${task.id} 查看。`
+        return `已派发 ${task.id}（后台，标题 ${sessionTitleOf(state.store, task, args.title)}）。完成后会自动唤醒本会话；也可用 action=status taskId=${task.id} 查看。`
       }
       const created = spawn(state, {
         description: args.task ?? "",

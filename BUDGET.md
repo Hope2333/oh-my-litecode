@@ -26,6 +26,8 @@
 | 内置技能（纯文档/脚本，无运行时成本） | 不设上限 | 新增 `OC/omo/skills/neko-pty/`（SKILL.md + pty.sh） | 2026-11-18 记账：PTY/交互式 TUI 验证规范 + tmux 助手脚本（把每次手搓 tmux 的踩坑固化为可复用流程：TERM/leader 两段式/输入行清空/OC1 vs OC2 配方/收尾清理）。随 builtinSkills 根自动扫描发现（实测 neko-pty 已被发现）。零 hook / 零 tool / 零 action / 零运行时依赖 / 零 token（技能按需加载，不进常驻提示）；脚本只操作 `oml-` 前缀 tmux 会话、拒杀生产服务器。不占任何受控预算类别，按 A10 书面记账 |
 | 内置技能（按需骨架，无运行时成本） | 不设上限 | 新增 `OC/omo/skills/neko-video-distill/SKILL.md` + `OC/omo/skills/neko-reverse/SKILL.md` | 2026-11-18 记账（工程哲学第三批）：视频蒸馏（仓颉类）与逆向（REA/Craft 类）两个**按需专业骨架**——只给工作流与发现指引（omo_knowledge/suggestMcp/查缺口报 owner），明确标注外部模型/工具未内置、未验证、需 owner 授权才装，不假装可用。随 builtinSkills 根自动扫描发现（实测两技能均被发现、frontmatter 解析正确）。零 hook / 零 tool / 零 action / 零运行时依赖 / 零 token（按需加载）。不占任何受控预算类别，按 A10 书面记账 |
 
+| 内核纯模块（无副作用） | 不设上限 | 新增 `tasks/notify.ts`（+`notify.test.ts`）；`client.ts`/`tools.ts`/`host.ts` 接线 | 2026-11-21 记账：后台任务完成通知模板 + 去重合并（纯函数零 IO）。唤醒走 `client.session.promptAsync`（`body.noReply`），宿主按父会话 1500ms 窗口分组 flush，timer.unref 不阻进程退出。零新 tool/action/hook/运行时依赖；提示只在后台任务终态时注入，空闲 0 tok。OC2 未实现 notifyParentSession → 静默跳过（不假装成功）。按 A10 书面记账 |
+
 ## 当前实测（2026-11-13）
 
 ```
