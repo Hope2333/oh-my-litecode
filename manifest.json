@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-02T04:46:52.946Z",
+  "generatedAt": "2026-12-02T04:48:48.348Z",
   "files": {
-    ".gitignore": "0b25d6d29fe015c9",
+    ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
     ".opencode/opencode.json": "8697f43a5a8a1b42",
     ".opencode/package-lock.json": "c6589bfd6b7f8ca7",
@@ -171,8 +171,8 @@
     "packages/core/src/skills/select.ts": "2f981c39c58e0c8d",
     "packages/core/src/skills/usage.test.ts": "892b4d1dc6fc493f",
     "packages/core/src/skills/usage.ts": "b6dd2aeed62cec3e",
-    "packages/core/src/tasks/notify.test.ts": "0850dbfaeaa5f447",
-    "packages/core/src/tasks/notify.ts": "32da7c24c5775704",
+    "packages/core/src/tasks/notify.test.ts": "b73222cb98aa11c9",
+    "packages/core/src/tasks/notify.ts": "956ea345b9b58774",
     "packages/core/src/tasks/status-line.test.ts": "7101cb2344380692",
     "packages/core/src/tasks/status-line.ts": "116b124213068a18",
     "packages/core/src/tasks/store.test.ts": "aa6c3146be0eeb05",

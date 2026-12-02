@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { buildCompletionNotice, formatDuration, mergeNotices, type NotifyTask } from "./notify.ts"
+import { buildCompletionNotice, formatDuration, type NotifyTask } from "./notify.ts"
 
 const done = (over: Partial<NotifyTask> = {}): NotifyTask => ({
   id: "t55",
@@ -53,25 +53,5 @@ describe("buildCompletionNotice", () => {
   test("失败无 error 时给出「未知错误」", () => {
     const text = buildCompletionNotice({ task: done({ status: "failed" }), remaining: 0 })
     expect(text).toContain("失败：未知错误")
-  })
-})
-
-describe("mergeNotices", () => {
-  test("同一 taskId 只保留最新，不修改入参", () => {
-    const existing = [
-      { taskId: "t1", text: "old-t1" },
-      { taskId: "t2", text: "t2" },
-    ]
-    const next = mergeNotices(existing, { taskId: "t1", text: "new-t1" })
-    expect(next).toEqual([
-      { taskId: "t2", text: "t2" },
-      { taskId: "t1", text: "new-t1" },
-    ])
-    expect(existing[0]?.text).toBe("old-t1") // 未修改
-  })
-
-  test("新 taskId 追加在末尾", () => {
-    const next = mergeNotices([{ taskId: "t1", text: "a" }], { taskId: "t2", text: "b" })
-    expect(next.map((n) => n.taskId)).toEqual(["t1", "t2"])
   })
 })

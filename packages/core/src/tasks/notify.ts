@@ -55,15 +55,3 @@ export function buildCompletionNotice(input: { task: NotifyTask; remaining: numb
     "</system-reminder>",
   ].join("\n")
 }
-
-/**
- * 合并待发通知：同一 taskId 只保留最新一条（resume 可能重复完成），
- * 其余按入队顺序保留。返回新数组，不修改入参。
- */
-export function mergeNotices(
-  existing: ReadonlyArray<{ taskId: string; text: string }>,
-  next: { taskId: string; text: string },
-): Array<{ taskId: string; text: string }> {
-  const kept = existing.filter((n) => n.taskId !== next.taskId)
-  return [...kept, next]
-}
