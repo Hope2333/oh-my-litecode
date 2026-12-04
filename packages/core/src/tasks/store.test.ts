@@ -65,6 +65,20 @@ describe("addTask", () => {
     expect(pruned.tasks["t2"]?.parentId).toBe("t1")
   })
 
+  test("prune 保留被保留终态任务的父（避免 parentId 悬空）", () => {
+    let s = must(addTask(emptyStore(), { description: "root", category: "quick", now: 1000 })).store
+    s = must(addTask(s, { description: "child", category: "quick", parentId: "t1", now: 1000 })).store
+    s = must(transition(s, "t1", "running", { now: 1000 })).store
+    s = must(transition(s, "t1", "done", { now: 1000 })).store
+    s = must(transition(s, "t2", "running", { now: 2000 })).store
+    s = must(transition(s, "t2", "done", { now: 2000 })).store
+    // keep=1：按 updatedAt 只留 t2，但 t2 的父 t1 不能因此被删（否则 parentId 悬空）。
+    const pruned = pruneTerminal(s, 1)
+    expect(pruned.tasks["t2"]).toBeDefined()
+    expect(pruned.tasks["t1"]).toBeDefined()
+    expect(pruned.tasks["t2"]?.parentId).toBe("t1")
+  })
+
   test("深度上限生效", () => {
     const { store, root } = seed()
     const c1 = must(addTask(store, { description: "子", category: "quick", parentId: root, maxDepth: 2 }))

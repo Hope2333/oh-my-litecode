@@ -165,6 +165,12 @@ export type HostState = {
    * 原版 OMO 同款「分组响应」：多条完成合并成一次唤醒，避免逐条轰炸。
    */
   notifyParent(sessionId: string, taskId: string, text: string): void
+  /**
+   * 同批汇总的「待补发」标记：后台任务完成但同批还有人在跑时置位；
+   * 之后无论是谁最后完成（后台/前台/团队根），只要 remaining==0 就补发一条汇总。
+   * 这是修「最后一个完成者是前台/团队根 → 后台通知永久丢失」的关键状态。
+   */
+  pendingBatch: Map<string, boolean>
 }
 
 /**
@@ -389,6 +395,42 @@ function promptWithTaskContext(
   return `[oml-task ${task.id} depth=${task.depth}]\n本会话标题：${title}\n隶属链：${aff}\n若你需要再派子任务，请在 omo_task 参数里带 parentId: "${task.id}" 与 title（标题会自动带上完整隶属链）。${channelLine}\n\n${prompt}`
 }
 
+/** 同批键：同父 + 同父会话，与 batchSiblings 的分组口径一致。 */
+function batchKeyOf(task: TaskRecord): string {
+  return `batch:${task.parentSessionId ?? "-"}:${task.parentId ?? "root"}`
+}
+
+/**
+ * 同批全部结束时补发汇总（仅当此前有后台任务在等它）。
+ * 任何任务终态都可调用；pendingBatch 未置位时不发，避免纯前台批打扰用户。
+ */
+function flushBatchNotice(state: HostState, rep: TaskRecord): void {
+  const key = batchKeyOf(rep)
+  if (state.pendingBatch.get(key) !== true) return
+  if (rep.parentSessionId === undefined) return
+  state.pendingBatch.delete(key)
+  // 窗口取 TTL 量级（默认 30min），确保慢兄弟不被「now-10min」漏掉；
+  // 同键根任务会跨天复用 parentId=null，窗口也把很久以前的历史任务挡在外面。
+  const windowMs = state.config.tasks?.ttlMs ?? 30 * 60_000
+  const now = Date.now()
+  const batch = batchSiblings(state.store, rep).filter(
+    (t) => isTerminal(t.status) && now - t.updatedAt <= windowMs,
+  )
+  const ids = batch.map((t) => t.id)
+  const failedIds = batch.filter((t) => t.status === "failed").map((t) => t.id)
+  const createdAt = batch.map((t) => t.createdAt)
+  const startedAtMin = createdAt.length === 0 ? Number.NaN : Math.min(...createdAt)
+  state.notifyParent(
+    rep.parentSessionId,
+    key,
+    buildBatchCompleteNotice({
+      ids,
+      failedIds,
+      ...(Number.isFinite(startedAtMin) ? { durationMs: Date.now() - startedAtMin } : {}),
+    }),
+  )
+}
+
 function runChild(
   state: HostState,
   task: TaskRecord,
@@ -407,36 +449,33 @@ function runChild(
   // 同父的未终态兄弟数用于模板里「仍有 N 个在跑」；合并/延迟由 HostState.notifyParent 负责。
   // 定义在 IIFE 之外：失败路径的 .catch 也要能调用。
   const notifyCompletion = (status: "done" | "failed", error?: string): void => {
-    if (opts?.background !== true || opts.parentSessionId === undefined) return
+    if (opts?.parentSessionId === undefined) return
     // 同批 = 同父 + 同父会话。只按 parentId 会把不同会话的根任务混成一批（真实事故：t685/t686）。
     const siblings = batchSiblings(state.store, task)
     const remaining = siblings.filter((t) => !isTerminal(t.status)).length
-    // 失败立即报（短告警）；成功保持静默，等同批全部结束后发一条汇总。
-    if (status === "failed") {
-      state.notifyParent(
-        opts.parentSessionId,
-        task.id,
-        buildFailureNotice({ task: { id: task.id, ...(error === undefined ? {} : { error }) }, remaining }),
-      )
+    const key = batchKeyOf(task)
+    if (opts.background === true) {
+      // 失败立即报（短告警），同批还有人跑也照样告知。
+      if (status === "failed") {
+        state.notifyParent(
+          opts.parentSessionId,
+          task.id,
+          buildFailureNotice({ task: { id: task.id, ...(error === undefined ? {} : { error }) }, remaining }),
+        )
+      }
+      if (remaining !== 0) {
+        // 同批未结束：记账，等最后一个完成者补发汇总——它可能是前台任务或团队根，
+        // 二者都不走本函数，所以不能在「只剩后台任务」时才发。
+        state.pendingBatch.set(key, true)
+        return
+      }
+      // 自己就是同批最后一个完成者（含「没有兄弟」的常见情况）——置位后立即 flush。
+      state.pendingBatch.set(key, true)
+      flushBatchNotice(state, task)
       return
     }
-    if (remaining !== 0) return
-    // 只列「本批」近期完成的兄弟，避免把很久以前的历史任务也列进来。
-    const BATCH_WINDOW_MS = 10 * 60_000
-    const now = Date.now()
-    const batch = siblings.filter((t) => isTerminal(t.status) && now - t.updatedAt <= BATCH_WINDOW_MS)
-    const ids = batch.map((t) => t.id)
-    const failedIds = batch.filter((t) => t.status === "failed").map((t) => t.id)
-    const startedAtMin = Math.min(...batch.map((t) => t.createdAt))
-    state.notifyParent(
-      opts.parentSessionId,
-      `batch:${task.parentSessionId ?? opts.parentSessionId ?? "-"}:${task.parentId ?? "root"}`,
-      buildBatchCompleteNotice({
-        ids,
-        failedIds,
-        ...(Number.isFinite(startedAtMin) ? { durationMs: Date.now() - startedAtMin } : {}),
-      }),
-    )
+    // 前台任务：通常直接返回结果不通知；但若同批有后台任务在等汇总，替它补发。
+    if (remaining === 0) flushBatchNotice(state, task)
   }
   return (async () => {
     const aff = affiliationOf(state.store, task)
@@ -926,6 +965,8 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
         if (done.ok) {
           state.store = done.store
           state.saveTasks(state.store)
+          // 团队根是「同批最后一个完成者」时也要补发后台兄弟的汇总（它不走 runChild）。
+          flushBatchNotice(state, done.task)
         }
         return `团队 ${teamId} 完成 ${results.filter((r) => r.ok).length}/${results.length}\n\n${summary}`
       }

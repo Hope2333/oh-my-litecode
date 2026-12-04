@@ -277,6 +277,7 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     sessionText: new Map(),
     sessionImages,
     sessionTitles: new Map(),
+    pendingBatch: new Map(),
     ownership: ownershipLedger,
     paQueue,
     saveOwnership(next) {

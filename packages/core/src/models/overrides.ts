@@ -1,7 +1,8 @@
 /**
  * 运行中模型分配（热分配）。
  *
- * 层次（后者覆盖前者）：models.default → categories.<cat>.model → agents.<id>.model → 运行中 override。
+ * 层次（后者覆盖前者）：config.models → config 的 category/agent → 运行中 override（agent/category 级）。
+ * 例外：热分配 default 只是 catch-all，压过 config.models，但不压过更具体的 config agent/category。
  * override 落 stateDir/model-overrides.json，只影响**之后新建**的子会话；
  * 已经在跑的子会话不会被改名——那会破坏它自己的上下文。
  */
@@ -86,11 +87,20 @@ export function setOverride(
   }
   const m = /^(agent|category):(.+)$/.exec(target)
   if (m === null) return { overrides: prev, ok: false, reason: `target 应为 agent:<id> / category:<id> / default，收到：${target}` }
-  const field = m[1] === "agent" ? "agents" : "categories"
-  const key = m[2] ?? ""
+  const isAgent = m[1] === "agent"
+  const field = isAgent ? "agents" : "categories"
+  const raw = m[2] ?? ""
+  // 键归一化：写入用规范名；删除时清掉规范名与全部旧名键
+  // （旧版本 setOverride 按原文写表，可能残留 hephaestus/artistry 等旧名键）。
+  const canonical = isAgent ? canonicalAgent(raw) : canonicalCategory(raw)
+  const aliases = isAgent ? LEGACY_AGENT_ALIASES : CATEGORY_ALIASES
+  const keys = new Set<string>([canonical])
+  for (const [legacy, targetId] of Object.entries(aliases)) {
+    if (targetId === canonical) keys.add(legacy)
+  }
   const table = { ...prev[field] }
-  if (value === null) delete table[key]
-  else table[key] = value
+  for (const k of keys) delete table[k]
+  if (value !== null) table[canonical] = value
   return { overrides: { ...prev, [field]: table }, ok: true }
 }
 
@@ -151,7 +161,9 @@ export function effectiveModel(input: {
     }
   }
   const agent: AgentOverride | undefined = agentId === undefined ? undefined : agentConfigEntry(config, agentId)
-  if (agent?.model !== undefined) {
+  // `model: ""` 视为未配置（与 resolveModel 一致，registry.test 钉死）；
+  // 否则空串会在这里截断，导致更具体的 category 配置被绕过。
+  if (agent?.model !== undefined && agent.model !== "") {
     return {
       model: agent.model,
       ...(agent.variant === undefined ? {} : { variant: agent.variant }),
@@ -160,7 +172,7 @@ export function effectiveModel(input: {
     }
   }
   const cat: ModelSpec | undefined = categoryId === undefined ? undefined : categoryConfigEntry(config, categoryId)
-  if (cat?.model !== undefined) {
+  if (cat?.model !== undefined && cat.model !== "") {
     return {
       model: cat.model,
       ...(cat.variant === undefined ? {} : { variant: cat.variant }),
@@ -171,7 +183,7 @@ export function effectiveModel(input: {
   if (overrides.default !== undefined) {
     return { model: overrides.default, source: "override", chain: [overrides.default], note: "热分配 default" }
   }
-  if (config.models?.model !== undefined) {
+  if (config.models?.model !== undefined && config.models.model !== "") {
     return {
       model: config.models.model,
       ...(config.models.variant === undefined ? {} : { variant: config.models.variant }),

@@ -248,25 +248,20 @@ export function pruneTerminal(store: TaskStore, keep: number): TaskStore {
     .filter((t) => isTerminal(t.status))
     .sort((a, b) => b.updatedAt - a.updatedAt)
 
-  // 子→父索引：用于判断某终态任务是否仍有活着的后代（BUG-1）。
-  const childrenOf = new Map<string, TaskRecord[]>()
-  for (const t of all) {
-    if (t.parentId === null) continue
-    const siblings = childrenOf.get(t.parentId) ?? []
-    siblings.push(t)
-    childrenOf.set(t.parentId, siblings)
-  }
-  const hasLiveDescendant = (id: string): boolean => {
-    for (const child of childrenOf.get(id) ?? []) {
-      if (!isTerminal(child.status) || hasLiveDescendant(child.id)) return true
+  // 待删集：超出 keep 的终态任务。然后反复把「仍有后代被保留」的父任务移出待删集，
+  // 保证 parentId 不悬空：终态子被保留时，它的父（哪怕也是终态、也超出 keep）必须保留。
+  const drop = new Set(terminal.slice(keep).map((t) => t.id))
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const t of all) {
+      if (drop.has(t.id) || t.parentId === null) continue
+      if (drop.has(t.parentId)) {
+        drop.delete(t.parentId)
+        changed = true
+      }
     }
-    return false
   }
-
-  // 只删「没有活后代」的终态任务，避免留下 parentId 指向已删父任务的孤儿（BUG-1）。
-  const drop = new Set(
-    terminal.slice(keep).filter((t) => !hasLiveDescendant(t.id)).map((t) => t.id),
-  )
   if (drop.size === 0) return store
   const tasks: Record<string, TaskRecord> = {}
   for (const [id, t] of Object.entries(store.tasks)) if (!drop.has(id)) tasks[id] = t

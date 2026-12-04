@@ -20,7 +20,7 @@ type FakeClient = TaskClient & {
   notified: Array<{ sessionId: string; text: string; noReply?: boolean }>
 }
 
-function fakeClient(opts: { hang?: boolean } = {}): FakeClient {
+function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) => number } = {}): FakeClient {
   const created: string[] = []
   const createdMeta: Array<{ parentID?: string; title: string }> = []
   const renamed: Array<{ sessionId: string; title: string }> = []
@@ -53,6 +53,7 @@ function fakeClient(opts: { hang?: boolean } = {}): FakeClient {
         ...(input.agent === undefined ? {} : { agent: input.agent }),
         ...(input.model === undefined ? {} : { model: input.model }),
       })
+      if (opts.delayMs !== undefined) await Bun.sleep(opts.delayMs({ text: input.text }))
       if (opts.hang === true) return new Promise<never>(() => {})
       return { text: "子会话完成" }
     },
@@ -1039,6 +1040,41 @@ describe("任务续接", () => {
     expect(client.notified[0]!.text).toContain("完成 2")
     expect(client.notified[0]!.text).toContain("t1")
     expect(client.notified[0]!.text).toContain("t2")
+  })
+
+  test("最后一个完成者是前台任务时，后台完成通知仍补发（P1 回归）", async () => {
+    // 后台快任务先完成（此时前台慢任务还在跑 → 只能记账）；前台慢任务最后完成 → 必须补发汇总。
+    const client = fakeClient({ delayMs: ({ text }) => (text.includes("前台慢") ? 90 : 15) })
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 20 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    await task.execute(
+      { action: "run", task: "后台快任务描述足够长", category: "quick", background: true },
+      toolCtx("ses_mix"),
+    )
+    await task.execute(
+      { action: "run", task: "前台慢任务描述足够长", category: "quick" },
+      toolCtx("ses_mix"),
+    )
+    await Bun.sleep(220)
+    expect(client.notified.length).toBe(1)
+    expect(client.notified[0]!.sessionId).toBe("ses_mix")
+    expect(client.notified[0]!.text).toContain("完成 2")
+  })
+
+  test("纯前台批次保持静默（不打扰用户）", async () => {
+    const client = fakeClient()
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 20 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    await task.execute({ action: "run", task: "前台甲任务描述足够长", category: "quick" }, toolCtx("ses_fg"))
+    await task.execute({ action: "run", task: "前台乙任务描述足够长", category: "quick" }, toolCtx("ses_fg"))
+    await Bun.sleep(120)
+    expect(client.notified.length).toBe(0)
   })
 
   test("不同父会话的根任务不会混成同一批（t685/t686 事故回归）", async () => {

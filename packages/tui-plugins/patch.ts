@@ -70,16 +70,21 @@ var __omlTaskCache = { at: 0, bySession: new Map(), byId: new Map() };
 function omlTaskIndex() {
   const now = Date.now();
   if (now - __omlTaskCache.at < 3000) return __omlTaskCache;
-  const fs = process.getBuiltinModule("node:fs");
-  const os = process.getBuiltinModule("node:os");
-  const path = process.getBuiltinModule("node:path");
-  const dir = process.env.OML_STATE_DIR || path.join(os.homedir(), ".local/state/oml");
-  const data = JSON.parse(fs.readFileSync(path.join(dir, "tasks.json"), "utf8"));
-  const list = data && data.tasks ? Object.values(data.tasks) : (Array.isArray(data) ? data : []);
-  const bySession = new Map(); const byId = new Map();
-  for (const t of list) if (t && t.id) byId.set(t.id, t);
-  for (const t of list) if (t && t.sessionId) bySession.set(t.sessionId, t);
-  __omlTaskCache = { at: now, bySession, byId };
+  try {
+    const fs = process.getBuiltinModule("node:fs");
+    const os = process.getBuiltinModule("node:os");
+    const path = process.getBuiltinModule("node:path");
+    const dir = process.env.OML_STATE_DIR || path.join(os.homedir(), ".local/state/oml");
+    const data = JSON.parse(fs.readFileSync(path.join(dir, "tasks.json"), "utf8"));
+    const list = data && data.tasks ? Object.values(data.tasks) : (Array.isArray(data) ? data : []);
+    const bySession = new Map(); const byId = new Map();
+    for (const t of list) if (t && t.id) byId.set(t.id, t);
+    for (const t of list) if (t && t.sessionId) bySession.set(t.sessionId, t);
+    __omlTaskCache = { at: now, bySession, byId };
+  } catch {
+    // tasks.json 缺失/损坏：退回上一份缓存并节流 3s，不让索引读失败连累已被解析出的 linked 数据。
+    __omlTaskCache = { at: now, bySession: __omlTaskCache.bySession, byId: __omlTaskCache.byId };
+  }
   return __omlTaskCache;
 }
 function omlTaskTag(e) {

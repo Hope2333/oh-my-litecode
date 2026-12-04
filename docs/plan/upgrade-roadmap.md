@@ -72,3 +72,25 @@ P0 是当前唯一卡"完全生效"的结构性缺口（上游依赖=命脉交�
 1. P0 是否现在启动？（建议先做步骤 0 真机探针确认 messages.transform 触发时机）
 2. P2-1 的"改写"语义定义。
 3. P3 两项是否纳入本期。
+
+---
+
+## 缺陷盘点（2026-12-04 质量探测）
+
+来源：t702 momus（4 文件）+ 主代理独立探针（patch.ts）。**已核对再修**，momus 的原始结论有两处被证伪。
+
+### 已修（本轮）
+- **P1 后台完成通知永久丢失**：同批最后一个完成者是前台任务/团队根时，后台任务的通知先被 `remaining≠0` 静默、之后无人补发。修法：`HostState.pendingBatch` 记账，任何任务终态只要 `remaining==0` 就补发。
+- **P2 `model: ""` 截断路由**：`effectiveModel` 三处只判 `!== undefined`，空串会截断、绕过更具体的 category/agent 配置。已与 `resolveModel` 对齐为「空串=未配置」。
+- **P2 热分配键未归一化**：写入按原文存键、删除按另一拼写静默落空。修法：写入用规范 id，删除清掉规范名+全部旧名键。
+- **P2 慢兄弟漏出汇总**：批窗口曾用 `now-10min`，25 分钟的兄弟会被漏。改用 TTL（默认 30min）量级。
+- **P3 prune 悬空 parentId**：只保护活后代，终态子被保留时父仍可能被删。改为「保护所有被保留任务的所有祖先」。
+- **P3 `omlTaskIndex` 读失败连累 linked 数据**：tasks.json 缺失/损坏时整段抛错，已解析出的 status 数据也丢失。加 try/catch 退回旧缓存。
+- **P3 注释与代码分层不一致**：`overrides.ts` 头部层次说明改为实际语义（热 default 是 catch-all，不压过更具体的 config agent/category）。
+
+### 证伪（不改）
+- 「热 category 覆盖不了 config agent」不成立：override category 在 `overrides.ts` 中先于 config agent 返回，能覆盖。
+- 「面板 failed 无前缀」不成立：面板 `entry.status` 是上游词表 done/error/running，不是 OML 的 `failed`；失败走 `error→失败`（PTY 已见「完成」前缀生效）。
+
+### 暂缓（记入本路线图，未修）
+- **P3 expire × transition 竞态**：`expire` 把 running 直接置 failed 后，子任务真完成时 `running→done` 被拒，真实结果丢失。修法需改状态机（允许带结果的 failed→done 收尾）或让 expire 只扫父会话已死的任务；影响面小、需设计判断，留待 P0 后。
