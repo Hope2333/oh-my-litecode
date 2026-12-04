@@ -10,6 +10,14 @@ import { existsSync } from "node:fs"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { AgentOverride, ModelSpec, OmlConfig } from "../config/index.ts"
+import {
+  CATEGORY_ALIASES,
+  LEGACY_AGENT_ALIASES,
+  agentConfigEntry,
+  canonicalAgent,
+  canonicalCategory,
+  categoryConfigEntry,
+} from "../agents/registry.ts"
 import { statePath } from "../paths.ts"
 
 export type ModelTarget = `agent:${string}` | `category:${string}` | "default"
@@ -96,6 +104,26 @@ export interface EffectiveModel {
 }
 
 /**
+ * 热分配表查键：规范 id 优先，其次 OMO 旧名。
+ * 与 config 查表同一规则——否则用户按旧名设的热分配永远不生效。
+ */
+function canonicalOverride(
+  table: Readonly<Record<string, string>>,
+  id: string,
+  canonical: string,
+  aliases: Readonly<Record<string, string>>,
+): { model: string; key: string } | undefined {
+  const direct = table[canonical]
+  if (direct !== undefined) return { model: direct, key: canonical }
+  for (const [legacy, target] of Object.entries(aliases)) {
+    if (target !== canonical) continue
+    const value = table[legacy]
+    if (value !== undefined) return { model: value, key: legacy }
+  }
+  return undefined
+}
+
+/**
  * 决定一个子任务该用哪个模型。
  * chain 是「依次尝试」的候选列表（首个即 model）；空表示交给宿主默认。
  */
@@ -110,18 +138,19 @@ export function effectiveModel(input: {
   if (explicit !== undefined && explicit !== "") {
     return { model: explicit, source: "override", chain: [explicit], note: "调用方显式指定" }
   }
-  if (agentId !== undefined && overrides.agents[agentId] !== undefined) {
-    return { model: overrides.agents[agentId]!, source: "override", chain: [overrides.agents[agentId]!], note: `热分配 agent:${agentId}` }
-  }
-  if (categoryId !== undefined && overrides.categories[categoryId] !== undefined) {
-    return {
-      model: overrides.categories[categoryId]!,
-      source: "override",
-      chain: [overrides.categories[categoryId]!],
-      note: `热分配 category:${categoryId}`,
+  if (agentId !== undefined) {
+    const hit = canonicalOverride(overrides.agents, agentId, canonicalAgent(agentId), LEGACY_AGENT_ALIASES)
+    if (hit !== undefined) {
+      return { model: hit.model, source: "override", chain: [hit.model], note: `热分配 agent:${hit.key}` }
     }
   }
-  const agent: AgentOverride | undefined = agentId === undefined ? undefined : config.agents?.[agentId]
+  if (categoryId !== undefined) {
+    const hit = canonicalOverride(overrides.categories, categoryId, canonicalCategory(categoryId), CATEGORY_ALIASES)
+    if (hit !== undefined) {
+      return { model: hit.model, source: "override", chain: [hit.model], note: `热分配 category:${hit.key}` }
+    }
+  }
+  const agent: AgentOverride | undefined = agentId === undefined ? undefined : agentConfigEntry(config, agentId)
   if (agent?.model !== undefined) {
     return {
       model: agent.model,
@@ -130,7 +159,7 @@ export function effectiveModel(input: {
       chain: [agent.model, ...(agent.fallback ?? [])],
     }
   }
-  const cat: ModelSpec | undefined = categoryId === undefined ? undefined : config.categories?.[categoryId]
+  const cat: ModelSpec | undefined = categoryId === undefined ? undefined : categoryConfigEntry(config, categoryId)
   if (cat?.model !== undefined) {
     return {
       model: cat.model,

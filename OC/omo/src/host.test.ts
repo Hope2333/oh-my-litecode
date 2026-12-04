@@ -727,6 +727,31 @@ describe("配置开关", () => {
     expect((cfg2["permission"] as Record<string, string>)["external_directory"]).toBe("ask")
   })
 
+  test("config 钩子给宿主内置 agent（含 plan）也做 OML 模型路由", async () => {
+    const hooks = await createHostCore(
+      { directory: dir, client: fakeClient() },
+      {
+        skillRoots: [skillsRoot],
+        stateDir,
+        config: {
+          agents: { plan: { model: "p/plan" } },
+          categories: { "deep-high": { model: "p/high" }, "deep-low": { model: "p/low" } },
+        },
+      },
+    )
+    const cfg: Record<string, unknown> = {}
+    await hooks.config!(cfg as never)
+    const agents = cfg["agent"] as Record<string, { model?: string }>
+    expect(agents["plan"]?.model).toBe("p/plan")
+    expect(agents["build"]?.model).toBe("p/high")
+    expect(agents["general"]?.model).toBe("p/low")
+
+    // 用户在宿主配置里显式写的 model 优先（md 文件场景）
+    const cfg2: Record<string, unknown> = { agent: { plan: { model: "p/user" } } }
+    await hooks.config!(cfg2 as never)
+    expect((cfg2["agent"] as Record<string, { model?: string }>)["plan"]?.model).toBe("p/user")
+  })
+
   test("PA 待批请求注入系统提示（含工作说明 + 高价值警告）", async () => {
     const client = {
       ...fakeClient(),

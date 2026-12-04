@@ -81,4 +81,30 @@ describe("resolveModel", () => {
   test("空字符串视为未配置", () => {
     expect(resolveModel("explore", "quick", { agents: { explore: { model: "" } } }).source).toBe("none")
   })
+
+  test("OMO 旧名 agents 配置回退生效（否则旧配置成了死键）", () => {
+    const r = resolveModel("sisyphus-junior", "deep-low", { agents: { hephaestus: { model: "p/h" } } })
+    expect(r.model).toBe("p/h")
+    expect(r.source).toBe("agent")
+  })
+
+  test("规范 id 优先于旧名（两者都写时不打架）", () => {
+    const r = resolveModel("momus", "deep-high", {
+      agents: { metis: { model: "p/old" }, momus: { model: "p/new" } },
+    })
+    expect(r.model).toBe("p/new")
+  })
+
+  test("OMO 旧名 categories 配置回退生效", () => {
+    const r = resolveModel("explore", "visual-engineering", { categories: { artistry: { model: "p/art" } } })
+    expect(r.model).toBe("p/art")
+    expect(r.source).toBe("category")
+  })
+
+  test("agent/category 都缺时用 models.default，与热分配语义一致", () => {
+    const r = resolveModel("explore", "quick", { models: { model: "p/m", variant: "high" } })
+    expect(r.model).toBe("p/m")
+    expect(r.source).toBe("default")
+    expect(r.variant).toBe("high")
+  })
 })

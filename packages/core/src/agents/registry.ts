@@ -8,7 +8,15 @@
  * 长篇流程放进插件自带技能按需读取，系统提示因此不随角色数量膨胀。
  */
 
-import { AGENT_IDS, CATEGORY_IDS, type AgentId, type CategoryId, type OmlConfig } from "../config/index.ts"
+import {
+  AGENT_IDS,
+  CATEGORY_IDS,
+  type AgentId,
+  type AgentOverride,
+  type CategoryId,
+  type ModelSpec,
+  type OmlConfig,
+} from "../config/index.ts"
 
 export type ToolAccess = "all" | readonly string[]
 export type AgentTier = "primary" | "subagent"
@@ -197,6 +205,55 @@ export function canonicalCategory(name: string): string {
   return CATEGORY_ALIASES[name] ?? name
 }
 
+/**
+ * 取某个规范 id 在别名表里的旧名。
+ * 为什么需要：用户按 OMO 时代写 `agents.hephaestus` / `categories.artistry`，
+ * 派发侧会 canonical 化，但配置查表若只看规范 id，旧名条目就成了死配置——
+ * 用户写着「生效」，实际从未被读过。查规范 id 找不到时回退旧名。
+ */
+function aliasesOf(aliases: Readonly<Record<string, string>>, canonical: string): string[] {
+  return Object.entries(aliases)
+    .filter(([, target]) => target === canonical)
+    .map(([legacy]) => legacy)
+}
+
+/** 读 agents 配置：规范 id 优先，其次 OMO 旧名。 */
+export function agentConfigEntry(config: OmlConfig, id: string): AgentOverride | undefined {
+  const canonical = canonicalAgent(id)
+  const direct = config.agents?.[canonical]
+  if (direct !== undefined) return direct
+  for (const legacy of aliasesOf(LEGACY_AGENT_ALIASES, canonical)) {
+    const entry = config.agents?.[legacy]
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+/** 读 categories 配置：规范 id 优先，其次 OMO 旧名。 */
+export function categoryConfigEntry(config: OmlConfig, id: string): ModelSpec | undefined {
+  const canonical = canonicalCategory(id)
+  const direct = config.categories?.[canonical]
+  if (direct !== undefined) return direct
+  for (const legacy of aliasesOf(CATEGORY_ALIASES, canonical)) {
+    const entry = config.categories?.[legacy]
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+/**
+ * 宿主内置 agent 的默认类别。
+ * build/plan/general 不在 AGENTS 表里（prompt 归宿主或用户 md），
+ * 但模型路由必须也走 OML——否则它们会拿宿主的未配置默认值，
+ * 设计里「全部子代理/角色由 oml.json 路由」就漏了这三格。
+ */
+export const BUILTIN_AGENT_CATEGORY: Readonly<Record<string, CategoryId>> = {
+  build: "deep-high",
+  plan: "deep-high",
+  general: "deep-low",
+  explore: "deep-low",
+}
+
 export interface CategoryDef {
   readonly id: CategoryId
   readonly description: string
@@ -225,7 +282,7 @@ export interface ModelChoice {
   /** 推理等级（宿主 variant）；缺省=宿主默认 */
   readonly variant?: string
   readonly chain: readonly string[]
-  readonly source: "agent" | "category" | "none"
+  readonly source: "agent" | "category" | "default" | "none"
   readonly note?: string
 }
 
@@ -234,12 +291,12 @@ export interface ModelChoice {
  * 零内置模型 id：全部来自用户配置（oml.json 或 OMO 兼容层）。
  */
 export function resolveModel(agentId: string, categoryId: string, config: OmlConfig): ModelChoice {
-  const agent = config.agents?.[agentId]
+  const agent = agentConfigEntry(config, agentId)
   if (agent?.model !== undefined && agent.model !== "") {
     const chain = [agent.model, ...(agent.fallback ?? [])]
     return { model: agent.model, ...(agent.variant === undefined ? {} : { variant: agent.variant }), chain, source: "agent" }
   }
-  const category = config.categories?.[categoryId]
+  const category = categoryConfigEntry(config, categoryId)
   if (category?.model !== undefined && category.model !== "") {
     const chain = [category.model, ...(category.fallback ?? [])]
     return {
@@ -249,11 +306,20 @@ export function resolveModel(agentId: string, categoryId: string, config: OmlCon
       source: "category",
     }
   }
+  // 与 effectiveModel 对齐：都没配时用 models.default，而不是把 agent 丢给宿主默认。
+  if (config.models?.model !== undefined && config.models.model !== "") {
+    return {
+      model: config.models.model,
+      ...(config.models.variant === undefined ? {} : { variant: config.models.variant }),
+      chain: [config.models.model, ...(config.models.fallback ?? [])],
+      source: "default",
+    }
+  }
   return {
     model: null,
     chain: [],
     source: "none",
-    note: '未配置模型：请在 oml.json 设 categories["deep-low"].model 或 agents.<id>.model；也可由 OMO 兼容层提供',
+    note: '未配置模型：请在 oml.json 设 models.model、categories["deep-low"].model 或 agents.<id>.model；也可由 OMO 兼容层提供',
   }
 }
 

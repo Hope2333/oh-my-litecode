@@ -66,6 +66,7 @@ import {
   statePath,
   DEFAULT_BUDGET_TOKENS,
   AGENTS,
+  BUILTIN_AGENT_CATEGORY,
   type BudgetReport,
   type OmlConfig,
   type SkillMeta,
@@ -517,10 +518,19 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
             : {}),
         }
       }
-      // 内置 agent 只补空缺（它们的 tools 也要被关掉原生 skill，见下）
+      // 内置 agent 只补空缺（它们的 tools 也要被关掉原生 skill，见下）。
+      // 模型也必须走 OML 路由：否则 build/plan/general 会拿宿主默认值，
+      // 「所有角色由 oml.json 配」在 plan 这类没有 md 覆盖的 agent 上就漏了。
       for (const id of BUILTIN_AGENTS) {
         if (disabledAgents.has(id)) continue
-        if (agents[id] === undefined) agents[id] = user[id] ?? {}
+        if (agents[id] !== undefined) continue
+        const u = user[id] ?? {}
+        const pick = resolveModel(id, BUILTIN_AGENT_CATEGORY[id] ?? "deep-low", config)
+        agents[id] = {
+          ...u,
+          ...(pick.model === null || u["model"] !== undefined ? {} : { model: pick.model }),
+          ...(pick.variant === undefined || u["variant"] !== undefined ? {} : { variant: pick.variant }),
+        }
       }
       if (!nativeSkills) {
         for (const [id, spec] of Object.entries(agents)) {

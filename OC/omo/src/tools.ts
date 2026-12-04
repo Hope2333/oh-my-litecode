@@ -30,6 +30,7 @@ import type {
 } from "@oml/core"
 import {
   AGENT_IDS,
+  BUILTIN_AGENT_CATEGORY,
   connectMcp,
   enabledMcpIds,
   markMcpUsed,
@@ -211,6 +212,38 @@ export const ACTION_TOTAL =
   ACTION_SLOTS.omo_admin +
   ACTION_SLOTS.omo_mcp +
   ACTION_SLOTS.omo_channel
+
+/**
+ * 路由实况：每个角色到底用哪个模型、来自哪一层配置。
+ * 这是「设计是否生效」的可观察面——不再靠读代码猜。
+ * 旧名/未识别配置键也列出来：旧名已回退生效，未知键不生效。
+ */
+function routeLines(state: HostState): string[] {
+  const lines: string[] = []
+  const seen = new Set<string>()
+  const describe = (id: string, category?: string): void => {
+    if (seen.has(id)) return
+    seen.add(id)
+    const pick = state.modelFor(id, category)
+    const variant = pick.variant === undefined ? "" : `@${pick.variant}`
+    lines.push(`- ${id}: ${pick.model ?? "(宿主默认)"}${variant} ← ${pick.source}`)
+  }
+  for (const id of AGENT_IDS) describe(id)
+  for (const [id, category] of Object.entries(BUILTIN_AGENT_CATEGORY)) describe(id, category)
+
+  const agentKeys = Object.keys(state.config.agents ?? {})
+  const legacyAgents = agentKeys.filter((k) => canonicalAgent(k) !== k)
+  const unknownAgents = agentKeys.filter(
+    (k) => canonicalAgent(k) === k && !AGENT_IDS.includes(k as never) && !(k in BUILTIN_AGENT_CATEGORY),
+  )
+  if (legacyAgents.length > 0) lines.push(`- 旧名 agent 配置回退生效：${legacyAgents.join(", ")}`)
+  if (unknownAgents.length > 0) lines.push(`- 未识别 agent 配置键（不生效）：${unknownAgents.join(", ")}`)
+
+  const categoryKeys = Object.keys(state.config.categories ?? {})
+  const legacyCategories = categoryKeys.filter((k) => canonicalCategory(k) !== k)
+  if (legacyCategories.length > 0) lines.push(`- 旧名 category 配置回退生效：${legacyCategories.join(", ")}`)
+  return lines
+}
 
 /**
  * 同步 MCP 目录（admin 与 omo_mcp 共用一份策略）。
@@ -1077,6 +1110,8 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
             "## MCP",
             `- 启用 ${mcpOn.length}/${Object.keys(state.mcpCatalog.entries).length}${mcpOn.length === 0 ? "" : `：${mcpOn.join(", ")}`}`,
             ...(review.length === 0 ? [] : [`- 待复核 ${review.length} 个：${review.map((e) => e.id).join(", ")}（omo_admin action=mcp op=show）`]),
+            "## 路由",
+            ...routeLines(state),
           ].join("\n")
         }
         case "checkpoint":

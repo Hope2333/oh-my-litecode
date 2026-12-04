@@ -63,6 +63,7 @@ function omlStatusPrefix(e) {
   if (e.status === "error") return "\\u5931\\u8D25 ";      // 失败
   if (e.status === "cancelled") return "\\u53D6\\u6D88 ";  // 取消
   if (e.status === "running" || e.status === "cancel_requested") return "\\u8FD0\\u884C "; // 运行
+  if (e.status === "done") return "\\u5B8C\\u6210 "; // 完成
   return "";
 }
 var __omlTaskCache = { at: 0, bySession: new Map(), byId: new Map() };
@@ -97,6 +98,52 @@ function omlTaskTag(e) {
   } catch {
     return "";
   }
+}
+/** 会话对象上的 tokens 汇总（TUI 的 messages 可能未加载，作第二兜底）。 */
+function omlSessionTokens(s) {
+  try {
+    var t = s && s.tokens;
+    if (!t) return void 0;
+    var v = (Number(t.input) || 0) + (Number(t.output) || 0) + (Number(t.reasoning) || 0) + (Number(t.cache && t.cache.read) || 0) + (Number(t.cache && t.cache.write) || 0);
+    return v > 0 ? v : void 0;
+  } catch (e) { return void 0; }
+}
+/**
+ * task 工具条目本身没有子会话字段（state.metadata 只有 truncated），
+ * 但 state.output 里有 taskId（派发）或 tasks[]（status）。用 tasks.json
+ * 把 taskId 映射到真实会话/时间/状态，才能显示真实时长与上下文。
+ */
+function omlTaskLink(st) {
+  try {
+    var out = st && st.output;
+    var id = null;
+    var linked = null;
+    if (typeof out === "string") {
+      try {
+        var j = JSON.parse(out);
+        var arr = j && j.tasks ? j.tasks : (Array.isArray(j) ? j : null);
+        if (arr) {
+          for (var i = 0; i < arr.length; i++) {
+            var t = arr[i];
+            if (t && t.id) {
+              id = String(t.id);
+              if (t.sessionId) { linked = t; break; }
+            }
+          }
+        }
+      } catch (e) {}
+      if (!linked) {
+        var m = /已(?:派发|续接|提交)[^\\n]*?\\b(t\\d+)\\b/.exec(out) || /\\b(t\\d+)\\b/.exec(out);
+        if (m) id = m[1];
+      }
+    }
+    var inp = st && st.input;
+    if (!id && inp && inp.taskId) id = String(inp.taskId);
+    if (!id) return null;
+    var task = linked || omlTaskIndex().byId.get(id);
+    if (!task) return { id: id };
+    return { id: id, sessionId: task.sessionId, title: task.title, status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt };
+  } catch (e) { return null; }
 }
 function omlDisplayTitle(e) {
   var t = e && e.title ? String(e.title) : "";
@@ -240,6 +287,18 @@ export function patchMagazine(input: string): PatchResult {
     changes[key] = r.count
   }
 
+  // 8b) 上下文兜底：TUI messages 未加载时，读 session.get(sid).tokens。
+  const tokenFixes: Array<[string, string, string]> = [
+    ["tokens: child.tokens ?? props.api.usage.readSessionTokens(child.id),", "tokens: child.tokens ?? props.api.usage.readSessionTokens(child.id) ?? omlSessionTokens(props.api.session.get(child.id)),", "mag.childTokenFallback"],
+    ["if (scanSubSid) tokens = props.api.usage.readSessionTokens(scanSubSid);", "if (scanSubSid) tokens = props.api.usage.readSessionTokens(scanSubSid) ?? omlSessionTokens(props.api.session.get(scanSubSid));", "mag.scanTokenFallback"],
+  ]
+  for (const [from, to, key] of tokenFixes) {
+    if (src.includes(to)) { changes[key] = 0; continue }
+    r = replaceAll(src, from, to)
+    src = r.src
+    changes[key] = r.count
+  }
+
 
   // 10) 工具条目时间：用 part.state.time.start/end（真实起止），并补上下文
   const toolFixes: Array<[string, string, string]> = [
@@ -283,6 +342,173 @@ export function patchMagazine(input: string): PatchResult {
     changes["mag.toolPartTime"] = r.count
   } else {
     changes["mag.toolPartTime"] = 0
+  }
+
+  // 12) 任务链：task 工具条目从 output 解析 taskId → tasks.json → 真实会话/时间/状态。
+  const scanMetaAnchor = `              const rawStatus = String(st?.status ?? "");
+              const scanInput = st?.input;
+              const scanMeta = partMetadata(part, st);`
+  if (!src.includes("const scanLink = omlTaskLink(st);")) {
+    r = replaceAll(src, scanMetaAnchor, scanMetaAnchor + "\n              const scanLink = omlTaskLink(st);")
+    src = r.src
+    changes["mag.scanLink"] = r.count
+  } else {
+    changes["mag.scanLink"] = 0
+  }
+
+  const resolveChildAnchor = `              if (!scanSubSid) {
+                try {
+                  scanSubSid = props.api.session.resolveChild?.({
+                    parentId: sid,
+                    callId: String(part.id)
+                  });
+                } catch {
+                }
+              }`
+  if (!src.includes("scanSubSid = String(scanLink.sessionId)")) {
+    r = replaceAll(src, resolveChildAnchor, resolveChildAnchor + "\n              if (!scanSubSid && scanLink?.sessionId) scanSubSid = String(scanLink.sessionId);")
+    src = r.src
+    changes["mag.scanLinkSid"] = r.count
+  } else {
+    changes["mag.scanLinkSid"] = 0
+  }
+
+  const scanTitleFrom = `              const agent = String(part.subagent_type ?? scanInput?.agent ?? scanInput?.subagent_type ?? tool);
+              const prompt = String(scanInput?.prompt ?? part.description ?? "");
+              const desc = scanInput?.description !== void 0 ? String(scanInput.description) : "";`
+  const scanTitleTo = `              const agent = String(part.subagent_type ?? scanInput?.agent ?? scanInput?.subagent_type ?? tool);
+              const prompt = String(scanInput?.task ?? scanInput?.prompt ?? part.description ?? "");
+              const desc = scanInput?.title !== void 0 ? String(scanInput.title) : scanInput?.description !== void 0 ? String(scanInput.description) : "";`
+  if (!src.includes(scanTitleTo)) {
+    r = replaceAll(src, scanTitleFrom, scanTitleTo)
+    src = r.src
+    changes["mag.scanTitle"] = r.count
+  } else {
+    changes["mag.scanTitle"] = 0
+  }
+
+  const scanTimesFrom = `                startedAt: exists?.startedAt || Date.now(),
+                endedAt: exists?.endedAt ?? (status === "done" ? Date.now() : void 0),`
+  const scanTimesTo = `                startedAt: (scanSubSid ? (() => { try { return props.api.session.get(scanSubSid)?.time?.created; } catch { return void 0; } })() : void 0) ?? scanLink?.createdAt ?? st?.time?.start ?? exists?.startedAt ?? Date.now(),
+                endedAt: status === "done" ? ((scanSubSid ? (() => { try { return props.api.session.get(scanSubSid)?.time?.updated; } catch { return void 0; } })() : void 0) ?? scanLink?.updatedAt ?? st?.time?.end ?? exists?.endedAt ?? Date.now()) : void 0,`
+  if (!src.includes("scanLink?.createdAt")) {
+    r = replaceAll(src, scanTimesFrom, scanTimesTo)
+    src = r.src
+    changes["mag.scanTimes"] = r.count
+  } else {
+    changes["mag.scanTimes"] = 0
+  }
+
+  // 13) 事件路径同样接任务链：taskId → 子会话；标题优先 input.title/description。
+  const eventInputFrom = `      const input = st?.input;
+      let status = "running";`
+  const eventInputTo = `      const input = st?.input;
+      const link = omlTaskLink(st);
+      let status = "running";`
+  if (!src.includes("const link = omlTaskLink(st);")) {
+    r = replaceAll(src, eventInputFrom, eventInputTo)
+    src = r.src
+    changes["mag.eventLink"] = r.count
+  } else {
+    changes["mag.eventLink"] = 0
+  }
+
+  const eventStatusFrom = `        const hasChild = stMetaCheck?.session_id !== void 0 || stMetaCheck?.sessionId !== void 0;
+        if (hasChild) status = "running";`
+  const eventStatusTo = `        const hasChild = stMetaCheck?.session_id !== void 0 || stMetaCheck?.sessionId !== void 0;
+        if (hasChild || link?.status === "running") status = "running";`
+  if (!src.includes("link?.status === \"running\"")) {
+    r = replaceAll(src, eventStatusFrom, eventStatusTo)
+    src = r.src
+    changes["mag.eventLinkStatus"] = r.count
+  } else {
+    changes["mag.eventLinkStatus"] = 0
+  }
+
+  const eventTitleFrom = `      const prompt = String(input?.prompt ?? part.description ?? "");
+      const desc = input?.description !== void 0 ? String(input.description) : "";`
+  const eventTitleTo = `      const prompt = String(input?.task ?? input?.prompt ?? part.description ?? "");
+      const desc = input?.title !== void 0 ? String(input.title) : input?.description !== void 0 ? String(input.description) : "";`
+  if (!src.includes(eventTitleTo)) {
+    r = replaceAll(src, eventTitleFrom, eventTitleTo)
+    src = r.src
+    changes["mag.eventTitle"] = r.count
+  } else {
+    changes["mag.eventTitle"] = 0
+  }
+
+  const eventSidFrom = `      const subSid = stMeta?.session_id !== void 0 ? String(stMeta.session_id) : stMeta?.sessionId !== void 0 ? String(stMeta.sessionId) : void 0;`
+  const eventSidTo = `      const subSid = stMeta?.session_id !== void 0 ? String(stMeta.session_id) : stMeta?.sessionId !== void 0 ? String(stMeta.sessionId) : void 0;
+      const linkedSid = subSid ?? (link?.sessionId !== void 0 ? String(link.sessionId) : void 0);`
+  if (!src.includes("const linkedSid =")) {
+    r = replaceAll(src, eventSidFrom, eventSidTo)
+    src = r.src
+    changes["mag.eventLinkedSid"] = r.count
+  } else {
+    changes["mag.eventLinkedSid"] = 0
+  }
+
+  const eventUpsertFrom = `        sessionId: subSid,
+        status,
+        startedAt: st?.time?.start ?? void 0,
+        endedAt: status === "running" ? void 0 : st?.time?.end ?? void 0,
+        tokens: subSid ? props.api.usage.readSessionTokens(subSid) : void 0,
+        cost: subSid ? props.api.usage.readSessionCost(subSid) : void 0,`
+  const eventUpsertTo = `        sessionId: linkedSid,
+        status,
+        startedAt: (linkedSid ? (() => { try { return props.api.session.get(linkedSid)?.time?.created; } catch { return void 0; } })() : void 0) ?? link?.createdAt ?? st?.time?.start ?? void 0,
+        endedAt: status === "running" ? void 0 : ((linkedSid ? (() => { try { return props.api.session.get(linkedSid)?.time?.updated; } catch { return void 0; } })() : void 0) ?? link?.updatedAt ?? st?.time?.end ?? void 0),
+        tokens: linkedSid ? props.api.usage.readSessionTokens(linkedSid) : void 0,
+        cost: linkedSid ? props.api.usage.readSessionCost(linkedSid) : void 0,`
+  if (!src.includes("sessionId: linkedSid,")) {
+    r = replaceAll(src, eventUpsertFrom, eventUpsertTo)
+    src = r.src
+    changes["mag.eventUpsert"] = r.count
+  } else {
+    changes["mag.eventUpsert"] = 0
+  }
+
+  const eventTokenFrom = "tokens: linkedSid ? props.api.usage.readSessionTokens(linkedSid) : void 0,"
+  const eventTokenTo = "tokens: linkedSid ? (props.api.usage.readSessionTokens(linkedSid) ?? omlSessionTokens(props.api.session.get(linkedSid))) : void 0,"
+  if (!src.includes(eventTokenTo)) {
+    r = replaceAll(src, eventTokenFrom, eventTokenTo)
+    src = r.src
+    changes["mag.eventTokenFallback"] = r.count
+  } else {
+    changes["mag.eventTokenFallback"] = 0
+  }
+
+  // 14) 一次性修复：只扫最近 80 条消息，并在挂载后补跑一次（治历史 0.00s 条目）。
+  const scanSigFrom = `  const runSessionScan = (sid, replace) => {`
+  const scanSigTo = `  const runSessionScan = (sid, replace, limit) => {`
+  if (!src.includes(scanSigTo)) {
+    r = replaceAll(src, scanSigFrom, scanSigTo)
+    src = r.src
+    changes["mag.scanLimit"] = r.count
+  } else {
+    changes["mag.scanLimit"] = 0
+  }
+
+  const scanLoopFrom = `        for (const msg of msgs) {`
+  const scanLoopTo = `        for (let __omlMi = limit ? Math.max(0, msgs.length - limit) : 0; __omlMi < msgs.length; __omlMi++) {
+          const msg = msgs[__omlMi];`
+  if (!src.includes("__omlMi")) {
+    r = replaceAll(src, scanLoopFrom, scanLoopTo)
+    src = r.src
+    changes["mag.scanWindow"] = r.count
+  } else {
+    changes["mag.scanWindow"] = 0
+  }
+
+  const mountFrom = `  onMount(() => {`
+  const mountTo = `  onMount(() => {
+    setTimeout(() => { try { runSessionScan(props.sessionId, false, 80); } catch {} }, 1500);`
+  if (!src.includes("runSessionScan(props.sessionId, false, 80)")) {
+    r = replaceAll(src, mountFrom, mountTo)
+    src = r.src
+    changes["mag.repairOnMount"] = r.count
+  } else {
+    changes["mag.repairOnMount"] = 0
   }
 
   // 11) fork 版本标记（toast），仅替换展示字符串，不动 id
@@ -378,9 +604,15 @@ export function verifyPatch(kind: "magazine" | "visual-cache", output: string): 
     if (!output.includes('api.kv.set("oml_cache_panel.lang"')) problems.push("magazine 语言命令未同步 visual-cache")
     if (!output.includes("omlStatusPrefix")) problems.push("magazine 缺状态前缀")
     if (!output.includes("omlTaskTag")) problems.push("magazine 缺组/嵌套标签")
+    if (!output.includes("function omlTaskLink")) problems.push("magazine 缺任务链 helper")
+    if (!output.includes("const scanLink = omlTaskLink(st)")) problems.push("magazine 扫描未接任务链")
+    if (!output.includes("scanLink?.createdAt")) problems.push("magazine 扫描未用真实任务时间")
+    if (!output.includes("const linkedSid =")) problems.push("magazine 事件路径未接任务链")
+    if (!output.includes("runSessionScan(props.sessionId, false, 80)")) problems.push("magazine 缺历史条目修复")
+    if (!output.includes("omlSessionTokens")) problems.push("magazine 缺上下文兜底")
     if (!output.includes("child.time?.created")) problems.push("magazine 子会话未补真实开始时间")
     if (!output.includes("props.api.usage.readSessionTokens(child.id)")) problems.push("magazine 子会话未补上下文")
-    if (!output.includes("startedAt: st?.time?.start")) problems.push("magazine 工具条目缺真实时间")
+    if (!output.includes("link?.createdAt")) problems.push("magazine 工具条目未接真实任务时间")
   } else {
     if (output.includes(`"${VC_LEGACY_PREFIX}.session"`)) problems.push("visual-cache 仍有旧 session key")
     if (output.includes(`const KV_PREFIX = "${VC_LEGACY_PREFIX}";`)) problems.push("visual-cache 仍有旧前缀")

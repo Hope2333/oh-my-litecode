@@ -38,6 +38,21 @@ describe("magazine 补丁", () => {
     expect(changes["mag.langCmdSlash"]).toBe(1)
     expect(changes["mag.langCmdDesc"]).toBe(1)
     expect(changes["mag.langCrossWrite"]).toBe(1)
+    expect(changes["mag.scanLink"]).toBe(1)
+    expect(changes["mag.scanLinkSid"]).toBe(1)
+    expect(changes["mag.scanTitle"]).toBe(1)
+    expect(changes["mag.scanTimes"]).toBe(1)
+    expect(changes["mag.eventLink"]).toBe(1)
+    expect(changes["mag.eventLinkStatus"]).toBe(1)
+    expect(changes["mag.eventTitle"]).toBe(1)
+    expect(changes["mag.eventLinkedSid"]).toBe(1)
+    expect(changes["mag.eventUpsert"]).toBe(1)
+    expect(changes["mag.scanLimit"]).toBe(1)
+    expect(changes["mag.scanWindow"]).toBe(1)
+    expect(changes["mag.repairOnMount"]).toBe(1)
+    expect(changes["mag.childTokenFallback"]).toBe(1)
+    expect(changes["mag.scanTokenFallback"]).toBe(1)
+    expect(changes["mag.eventTokenFallback"]).toBe(1)
     expect(src).toContain('var KV_PREFIX = "oml_subagent_magazine";')
     expect(src).toContain("__omlLegacyPrefix")
     expect(src).toContain("OML fork · subagent-magazine")
@@ -110,9 +125,31 @@ describe("子代理条目信息完整", () => {
     expect(src).toContain("props.showEntryTime() && (true)")
     expect(src).toContain("props.api.usage.readSessionTokens(child.id)")
     expect(src).toContain("child.time?.created")
-    expect(src).toContain("startedAt: st?.time?.start")
-    expect(src).toContain("props.api.usage.readSessionTokens(subSid)")
+    expect(src).toContain("link?.createdAt")
+    expect(src).toContain("props.api.usage.readSessionTokens(linkedSid)")
     expect(src).toContain("kind === \"team\"")
+  })
+
+  test("task 条目接任务链：taskId→tasks.json→真实会话/时间/标题", () => {
+    const { src } = patchMagazine(MAG_SRC)
+    expect(src).toContain("function omlTaskLink")
+    expect(src).toContain("const scanLink = omlTaskLink(st)")
+    expect(src).toContain("if (!scanSubSid && scanLink?.sessionId)")
+    expect(src).toContain("const linkedSid = subSid ??")
+    expect(src).toContain("sessionId: linkedSid,")
+    expect(src).toContain("String(scanInput?.task ?? scanInput?.prompt")
+    expect(src).toContain("String(input?.task ?? input?.prompt")
+    expect(src).toContain("runSessionScan(props.sessionId, false, 80)")
+    expect(src).toContain("omlSessionTokens(props.api.session.get(scanSubSid))")
+    expect(src).toContain("for (let __omlMi =")
+    // 幂等：二次补丁所有新规则计数归零
+    const twice = patchMagazine(src)
+    for (const k of [
+      "mag.scanLink", "mag.scanLinkSid", "mag.scanTitle", "mag.scanTimes",
+      "mag.eventLink", "mag.eventLinkStatus", "mag.eventTitle", "mag.eventLinkedSid",
+      "mag.eventUpsert", "mag.scanLimit", "mag.scanWindow", "mag.repairOnMount",
+      "mag.childTokenFallback", "mag.scanTokenFallback", "mag.eventTokenFallback",
+    ]) expect(twice.changes[k]).toBe(0)
   })
 })
 
