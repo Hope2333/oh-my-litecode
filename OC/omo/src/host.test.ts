@@ -1016,6 +1016,30 @@ describe("任务续接", () => {
     expect(client.notified[0]!.text).toContain("t2")
   })
 
+  test("不同父会话的根任务不会混成同一批（t685/t686 事故回归）", async () => {
+    const client = fakeClient()
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 30 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    await task.execute(
+      { action: "run", task: "会话甲的后台任务足够长描述", category: "quick", background: true },
+      toolCtx("ses_A"),
+    )
+    await task.execute(
+      { action: "run", task: "会话乙的后台任务足够长描述", category: "quick", background: true },
+      toolCtx("ses_B"),
+    )
+    await Bun.sleep(220)
+    expect(client.notified.length).toBe(2)
+    const bySession = new Map(client.notified.map((n) => [n.sessionId, n.text]))
+    expect(bySession.get("ses_A")).toContain("t1")
+    expect(bySession.get("ses_A")).not.toContain("t2")
+    expect(bySession.get("ses_B")).toContain("t2")
+    expect(bySession.get("ses_B")).not.toContain("t1")
+  })
+
   test("深度上限对带 parentId 的递归派发生效", async () => {
     const client = fakeClient()
     const hooks = await createHostCore(

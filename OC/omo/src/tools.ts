@@ -47,6 +47,7 @@ import {
   agentReadonly,
   attachMembers,
   concurrencyReason,
+  batchSiblings,
   contextSummary,
   addMemory,
   applyAntiPatterns,
@@ -374,7 +375,8 @@ function runChild(
   // 定义在 IIFE 之外：失败路径的 .catch 也要能调用。
   const notifyCompletion = (status: "done" | "failed", error?: string): void => {
     if (opts?.background !== true || opts.parentSessionId === undefined) return
-    const siblings = allTasks(state.store).filter((t) => t.parentId === task.parentId)
+    // 同批 = 同父 + 同父会话。只按 parentId 会把不同会话的根任务混成一批（真实事故：t685/t686）。
+    const siblings = batchSiblings(state.store, task)
     const remaining = siblings.filter((t) => !isTerminal(t.status)).length
     // 失败立即报（短告警）；成功保持静默，等同批全部结束后发一条汇总。
     if (status === "failed") {
@@ -395,7 +397,7 @@ function runChild(
     const startedAtMin = Math.min(...batch.map((t) => t.createdAt))
     state.notifyParent(
       opts.parentSessionId,
-      `batch:${task.parentId ?? "root"}`,
+      `batch:${task.parentSessionId ?? opts.parentSessionId ?? "-"}:${task.parentId ?? "root"}`,
       buildBatchCompleteNotice({
         ids,
         failedIds,
@@ -515,6 +517,7 @@ function spawn(
     model?: string
     parentId?: string
     kind?: "task" | "team"
+    parentSessionId?: string
   },
 ): { ok: true; task: TaskRecord } | { ok: false; reason: string } {
   if (input.description.trim().length < 8) return { ok: false, reason: "任务描述过短（<8 字），请写清目标与验收标准" }
@@ -532,6 +535,7 @@ function spawn(
     ...(agent === undefined ? {} : { agent }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.parentId === undefined ? {} : { parentId: input.parentId }),
+    ...(input.parentSessionId === undefined ? {} : { parentSessionId: input.parentSessionId }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
     now: Date.now(),
     maxDepth: state.config.tasks?.maxDepth ?? 2,
@@ -814,6 +818,7 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
           category: args.category ?? "deep-low",
           ...(args.agent === undefined ? {} : { agent: args.agent }),
           kind: "team",
+          parentSessionId: ctx.sessionID,
         })
         if (!team.ok) return team.reason
         const teamId = team.task.id
@@ -835,6 +840,7 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
             ...(m.agent === undefined ? {} : { agent: m.agent }),
             ...(chosen === undefined ? {} : { model: chosen }),
             parentId: teamId,
+            parentSessionId: ctx.sessionID,
           })
           if (!child.ok) {
             results.push({ role: m.role, ok: false, text: child.reason })
@@ -901,6 +907,7 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
           ...(args.agent === undefined ? {} : { agent: args.agent }),
           ...(args.model === undefined ? {} : { model: args.model }),
           ...(args.parentId === undefined ? {} : { parentId: args.parentId }),
+          parentSessionId: ctx.sessionID,
         })
         if (!created.ok) return created.reason
         const task = created.task
@@ -919,6 +926,7 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
         ...(args.agent === undefined ? {} : { agent: args.agent }),
         ...(args.model === undefined ? {} : { model: args.model }),
         ...(args.parentId === undefined ? {} : { parentId: args.parentId }),
+        parentSessionId: ctx.sessionID,
       })
       if (!created.ok) return created.reason
       const channel = inheritedChannel(state.store, created.task)

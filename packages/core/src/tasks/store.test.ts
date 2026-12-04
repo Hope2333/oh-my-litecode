@@ -17,6 +17,7 @@ import {
   transition,
   type TaskRecord,
   type TaskStore,
+  batchSiblings,
 } from "./store.ts"
 
 function must<T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> {
@@ -262,5 +263,21 @@ describe("持久化", () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+  test("batchSiblings 只认同父+同父会话（跨会话根任务不混批）", () => {
+    const s1 = must(addTask(emptyStore(), { description: "甲任务", category: "quick", parentSessionId: "ses_A" })).store
+    const s2 = must(addTask(s1, { description: "乙任务", category: "quick", parentSessionId: "ses_B" })).store
+    const a = s2.tasks["t1"]!
+    const b = s2.tasks["t2"]!
+    expect(batchSiblings(s2, a).map((t) => t.id)).toEqual(["t1"])
+    expect(batchSiblings(s2, b).map((t) => t.id)).toEqual(["t2"])
+  })
+
+  test("batchSiblings 同父同会话仍同批", () => {
+    const s1 = must(addTask(emptyStore(), { description: "团队任务", category: "quick", kind: "team", parentSessionId: "ses_A" })).store
+    const s2 = must(addTask(s1, { description: "成员一", category: "quick", parentId: "t1", parentSessionId: "ses_A" })).store
+    const s3 = must(addTask(s2, { description: "成员二", category: "quick", parentId: "t1", parentSessionId: "ses_A" })).store
+    const t2 = s3.tasks["t2"]!
+    expect(batchSiblings(s3, t2).map((t) => t.id).sort()).toEqual(["t2", "t3"])
   })
 })

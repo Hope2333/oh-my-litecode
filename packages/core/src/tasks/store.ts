@@ -42,6 +42,8 @@ export interface TaskRecord {
   createdAt: number
   updatedAt: number
   sessionId?: string
+  /** 派发它的父会话 id（跨会话批次隔离用；旧记录可缺省） */
+  parentSessionId?: string
   result?: string
   error?: string
 }
@@ -93,6 +95,7 @@ export interface AddInput {
   model?: string
   kind?: TaskKind
   members?: readonly TaskMember[]
+  parentSessionId?: string
   now?: number
   maxDepth?: number
 }
@@ -126,6 +129,7 @@ export function addTask(store: TaskStore, input: AddInput): AddResult {
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.kind === undefined ? {} : { kind: input.kind }),
     ...(input.members === undefined ? {} : { members: input.members }),
+    ...(input.parentSessionId === undefined ? {} : { parentSessionId: input.parentSessionId }),
     status: "pending",
     createdAt: now,
     updatedAt: now,
@@ -208,6 +212,17 @@ export function liveChildren(store: TaskStore, parentId: string | null): TaskRec
 
 export function runningCount(store: TaskStore): number {
   return Object.values(store.tasks).filter((t) => t.status === "running").length
+}
+
+/**
+ * 同一派发批次的候选任务：同父 + 同父会话。
+ * 只按 parentId 分组会把不同会话的根任务（parentId=null）混成一批——
+ * 实际发生过：两个会话的独立研究任务被合并成一条「同批结束」通知。
+ */
+export function batchSiblings(store: TaskStore, task: TaskRecord): TaskRecord[] {
+  return Object.values(store.tasks).filter(
+    (t) => t.parentId === task.parentId && t.parentSessionId === task.parentSessionId,
+  )
 }
 
 /** 并发闸门：返回拒绝原因，null 表示可以派生。 */
