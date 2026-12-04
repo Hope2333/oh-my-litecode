@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T14:05:29.364Z",
+  "generatedAt": "2026-12-04T14:17:17.361Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -94,6 +94,7 @@
     "docs/plan/oc2-v2-plugin.md": "9fcade05cb085701",
     "docs/plan/omo-rebuild-plan.md": "a3e8cd106784f0ae",
     "docs/plan/pa-permissions.md": "0597e99ae4f4dc19",
+    "docs/plan/upgrade-roadmap.md": "058edd5da0477569",
     "package.json": "09ec83e769400004",
     "packages/cli/package.json": "85f4fc8e1e4de3ed",
     "packages/cli/src/commands/audit.ts": "758715cbd4dffa7c",
