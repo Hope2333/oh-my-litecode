@@ -13,7 +13,6 @@ import {
 } from "./lib.ts";
 
 const overlay: DshOverlayInput = {
-  skillDirs: ["/home/miao/Projects/OML/OC/omo/skills", "/home/miao/.agents/skills"],
   mcpServers: [{ serverName: "multi-tools", command: "/usr/bin/python3", args: ["/tmp/mcp.py"] }],
   provider: {
     route: "neko-olmr",
@@ -26,7 +25,7 @@ const overlay: DshOverlayInput = {
     ],
   },
   agentModel: { provider: "neko-olmr", model: "sensenova-6.8-flash" },
-  ids: { skillFilesystem: true, mcpClient: true, piAi: true, agentDefaultModel: true },
+  ids: { mcpClient: true, piAi: true, agentDefaultModel: true },
 };
 
 const block = renderDshOverlay(overlay);
@@ -38,7 +37,7 @@ describe("dsh 块合并", () => {
     expect(out).toContain("# profile patch");
     expect(out).toContain("OML:DSH:BEGIN");
     expect(out.split("\n").some((l) => l.trim() === "[]")).toBe(false);
-    expect(out).toContain("customSkillDirs");
+    expect(out).toContain("- insert:");
     expect(hasBlock(out)).toBe(true);
   });
 
@@ -82,9 +81,8 @@ describe("dsh 块合并", () => {
 });
 
 describe("renderDshOverlay", () => {
-  test("包含 skills / MCP / provider / 默认模型", () => {
-    expect(block).toContain("customSkillDirs:");
-    expect(block).toContain("'/home/miao/Projects/OML/OC/omo/skills'");
+  test("包含 MCP / provider / 默认模型", () => {
+    expect(block).not.toContain("skill-filesystem");
     expect(block).toContain("- insert:");
     expect(block).toContain("serverName: 'multi-tools'");
     expect(block).toContain("apiKeyEnv: 'NEKO_OLMR_KEY'");
@@ -95,14 +93,14 @@ describe("renderDshOverlay", () => {
   });
 
   test("按 ids 开关裁剪条目", () => {
-    const onlySkill = renderDshOverlay({
+    const onlyMcp = renderDshOverlay({
       ...overlay,
-      ids: { skillFilesystem: true, mcpClient: false, piAi: false, agentDefaultModel: false },
+      ids: { mcpClient: true, piAi: false, agentDefaultModel: false },
     });
-    expect(onlySkill).toContain("customSkillDirs");
-    expect(onlySkill).not.toContain("mcp-client");
-    expect(onlySkill).not.toContain("llm-pi-ai");
-    expect(onlySkill).not.toContain("agent-default-model");
+    expect(onlyMcp).toContain("- insert:");
+    expect(onlyMcp).not.toContain("llm-pi-ai");
+    expect(onlyMcp).not.toContain("agent-default-model");
+    expect(onlyMcp).not.toContain("skill-filesystem");
   });
 
   test("确定性：同输入同输出", () => {

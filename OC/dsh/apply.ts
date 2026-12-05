@@ -15,7 +15,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -49,19 +49,36 @@ const dshHome = process.env.DSH_HOME ?? join(homedir(), ".dsh");
 const profileDir = join(dshHome, "profiles", profile);
 const patchPath = join(profileDir, "cordis.patch.yml");
 const agentsPath = join(dshHome, "AGENTS.md");
+const skillsSrcDir = join(import.meta.dir, "..", "omo", "skills");
+const skillsRoot = join(dshHome, "skills");
 
-function dshDump(): string | null {
+function dshDump(name: string): { out: string | null; err: string } {
   const res = Bun.spawnSync({
-    cmd: ["dsh", "--profile", profile, "--dump-default-config"],
+    cmd: ["dsh", "--profile", name, "--dump-default-config"],
     stdout: "pipe",
     stderr: "pipe",
     timeout: 30_000,
   });
-  if (res.exitCode !== 0) {
-    console.error(`dsh --dump-default-config 失败（exit=${res.exitCode}）：${res.stderr.toString().slice(0, 400)}`);
-    return null;
+  return {
+    out: res.exitCode === 0 ? res.stdout.toString() : null,
+    err: res.stderr.toString(),
+  };
+}
+
+function resolveDump(): string | null {
+  const direct = dshDump(profile);
+  if (direct.out !== null) return direct.out;
+  // desktop profile 由 Electron 独占，npm 版 dsh 无法 boot 它。desktop 首次启动时
+  // 用 Web 模板的 bundles 初始化，所以条目 id 与 web 一致；这里回退到 web 探测。
+  if (profile === "desktop" && direct.err.includes("managed exclusively")) {
+    const web = dshDump("web");
+    if (web.out !== null) {
+      console.log("提示：desktop profile 由 Electron 独占，条目探测改用 web 模板。");
+      return web.out;
+    }
   }
-  return res.stdout.toString();
+  console.error(`dsh --dump-default-config 失败（${profile}）：${direct.err.slice(0, 400)}`);
+  return null;
 }
 
 async function readOr(path: string, fallback: string): Promise<string> {
@@ -84,16 +101,77 @@ async function writeAtomic(path: string, content: string): Promise<void> {
   await rename(tmp, path);
 }
 
+async function omlSkillNames(): Promise<string[]> {
+  const entries = await readdir(skillsSrcDir, { withFileTypes: true });
+  const names: string[] = [];
+  for (const e of entries) {
+    if (e.isDirectory() && existsSync(join(skillsSrcDir, e.name, "SKILL.md"))) names.push(e.name);
+  }
+  return names.sort();
+}
+
+interface LinkState {
+  name: string;
+  link: string;
+  ok: boolean;
+  note?: string;
+}
+
+async function inspectSkillLinks(): Promise<LinkState[]> {
+  const out: LinkState[] = [];
+  for (const name of await omlSkillNames()) {
+    const target = join(skillsSrcDir, name);
+    const link = join(skillsRoot, name);
+    let st;
+    try {
+      st = await lstat(link);
+    } catch {
+      st = undefined;
+    }
+    if (st === undefined) {
+      out.push({ name, link, ok: false, note: "缺失" });
+      continue;
+    }
+    if (!st.isSymbolicLink()) {
+      out.push({ name, link, ok: false, note: "已存在非软链条目（用户技能优先，跳过）" });
+      continue;
+    }
+    const cur = await readlink(link);
+    out.push(cur === target ? { name, link, ok: true } : { name, link, ok: false, note: `指向 ${cur}` });
+  }
+  return out;
+}
+
+async function syncSkillLinks(): Promise<void> {
+  await mkdir(skillsRoot, { recursive: true });
+  for (const s of await inspectSkillLinks()) {
+    if (s.ok) continue;
+    if (s.note === "缺失") {
+      await symlink(join(skillsSrcDir, s.name), s.link);
+      console.log(`技能软链：${s.link}`);
+    } else {
+      console.warn(`技能软链跳过：${s.link}（${s.note}）`);
+    }
+  }
+}
+
+async function removeSkillLinks(): Promise<void> {
+  for (const s of await inspectSkillLinks()) {
+    if (s.ok) {
+      await rm(s.link);
+      console.log(`已移除技能软链：${s.link}`);
+    }
+  }
+}
+
 function overlayFor(dump: string): DshOverlayInput {
   const has = (id: string): boolean => dump.includes(`id: ${id}`);
-  const skillFilesystem = has("skill-filesystem");
   const mcpClient = has("mcp-resources");
   const piAi = has("llm-pi-ai");
   const agentDefaultModel = has("agent-default-model");
   const acpModel = has("acp") ? { provider: "neko-olmr", model: "sensenova-6.8-flash" } : undefined;
 
   return {
-    skillDirs: [join(import.meta.dir, "..", "omo", "skills")],
     mcpServers: [
       {
         serverName: "multi-tools",
@@ -140,7 +218,7 @@ function overlayFor(dump: string): DshOverlayInput {
       ],
     },
     agentModel: { provider: "neko-olmr", model: "sensenova-6.8-flash" },
-    ids: { skillFilesystem, mcpClient, piAi, agentDefaultModel, ...(acpModel !== undefined ? { acpModel } : {}) },
+    ids: { mcpClient, piAi, agentDefaultModel, ...(acpModel !== undefined ? { acpModel } : {}) },
   };
 }
 
@@ -167,7 +245,7 @@ function stripCharter(current: string): string {
 }
 
 async function main(): Promise<void> {
-  const dump = dshDump();
+  const dump = resolveDump();
   if (dump === null) process.exit(2);
 
   const overlay = overlayFor(dump);
@@ -180,10 +258,14 @@ async function main(): Promise<void> {
     const expectedAgents = mergeCharter(agentsCurrent);
     const patchOk = expectedPatch === patchCurrent;
     const agentsOk = expectedAgents === agentsCurrent;
+    const links = await inspectSkillLinks();
+    const linksOk = links.every((l) => l.ok);
     console.log(`profile: ${profile}`);
     console.log(`patch : ${patchOk ? "一致" : "漂移"}  ${patchPath}`);
     console.log(`AGENTS: ${agentsOk ? "一致" : "漂移"}  ${agentsPath}`);
-    if (!patchOk || !agentsOk) process.exit(1);
+    console.log(`技能  : ${linksOk ? "一致" : "漂移"}  ${skillsRoot}（${links.length} 个）`);
+    for (const l of links) if (!l.ok) console.log(`  漂移：${l.name} — ${l.note ?? "未知"}`);
+    if (!patchOk || !agentsOk || !linksOk) process.exit(1);
     return;
   }
 
@@ -192,6 +274,7 @@ async function main(): Promise<void> {
     await backupOnce(agentsPath);
     await writeAtomic(patchPath, stripYaml(patchCurrent));
     await writeAtomic(agentsPath, stripCharter(agentsCurrent));
+    await removeSkillLinks();
     console.log(`已移除 OML 块：${patchPath}`);
     console.log(`已移除 OML 块：${agentsPath}`);
     return;
@@ -201,12 +284,14 @@ async function main(): Promise<void> {
   await backupOnce(agentsPath);
   await writeAtomic(patchPath, upsertYaml(patchCurrent, overlayBlock));
   await writeAtomic(agentsPath, mergeCharter(agentsCurrent));
+  await syncSkillLinks();
 
   console.log(`profile: ${profile}`);
   console.log(`已写入：${patchPath}`);
   console.log(`已写入：${agentsPath}`);
+  console.log(`已写入技能软链：${skillsRoot}`);
   console.log("条目：" + [
-    overlay.ids.skillFilesystem ? "skills" : null,
+    "skills",
     overlay.ids.mcpClient ? "mcp" : null,
     overlay.ids.piAi ? "provider" : null,
     overlay.ids.agentDefaultModel ? "default-model" : null,

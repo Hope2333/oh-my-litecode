@@ -91,7 +91,6 @@ export interface OverlayMcp {
 }
 
 export interface DshOverlayInput {
-  skillDirs: string[];
   mcpServers: OverlayMcp[];
   provider: {
     route: string;
@@ -103,7 +102,7 @@ export interface DshOverlayInput {
   };
   agentModel?: { provider: string; model: string };
   /** 只写 dump 里真实存在的条目 id（缺的跳过，避免造出无 name 的空条目）。 */
-  ids: { skillFilesystem: boolean; mcpClient: boolean; piAi: boolean; agentDefaultModel: boolean; acpModel?: { provider: string; model: string } };
+  ids: { mcpClient: boolean; piAi: boolean; agentDefaultModel: boolean; acpModel?: { provider: string; model: string } };
 }
 
 function yamlStr(s: string): string {
@@ -121,16 +120,6 @@ function list(items: string[]): string {
  */
 export function renderDshOverlay(input: DshOverlayInput): string {
   const lines: string[] = [CFG_BEGIN, "# 由 OC/dsh/apply.ts 生成；改 OML 后重跑，勿手改本块。"];
-
-  if (input.ids.skillFilesystem) {
-    lines.push(
-      "- id: skill-filesystem",
-      "  name: '@deepseek-ai/dsh-skill-filesystem'",
-      "  config:",
-      "    customSkillDirs:",
-      ...input.skillDirs.map((d) => "      - " + yamlStr(d)),
-    );
-  }
 
   if (input.ids.mcpClient) {
     for (const m of input.mcpServers) {
