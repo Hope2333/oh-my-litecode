@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T14:48:12.932Z",
+  "generatedAt": "2026-12-05T09:18:06.550Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -9,6 +9,10 @@
     ".opencode/tui.json": "bd6bc9722b57a357",
     "BUDGET.md": "946534e6768e5ea7",
     "MODULES.md": "be5b6e2cb4f8c25c",
+    "OC/dsh/README.md": "8f47ee1bc9355721",
+    "OC/dsh/apply.ts": "c9a85264edcbe934",
+    "OC/dsh/lib.test.ts": "eea38cfc409d4a0a",
+    "OC/dsh/lib.ts": "b9422f763e2a873a",
     "OC/omo/README.md": "553c262641510307",
     "OC/omo/package.json": "adfe1e993ced706a",
     "OC/omo/skills/neko-atlas/SKILL.md": "2776e0b46750c386",
@@ -159,7 +163,9 @@
     "packages/core/src/permission/pa.test.ts": "8fbd7749faf15e02",
     "packages/core/src/permission/pa.ts": "17d5b4ee23f09d0d",
     "packages/core/src/prompt/build.test.ts": "39ea6e4364adf4ba",
-    "packages/core/src/prompt/build.ts": "5d4357d35c83778d",
+    "packages/core/src/prompt/build.ts": "aa4333edc4c1866a",
+    "packages/core/src/prompt/portable.ts": "fdebae1f504d617c",
+    "packages/core/src/prompt/rules.ts": "72bf892153a41fb1",
     "packages/core/src/prompt/strip.test.ts": "6b6378a2df01699c",
     "packages/core/src/prompt/strip.ts": "0dc9678587fe0d03",
     "packages/core/src/prompt/worldview.ts": "631c5eda8592a024",
