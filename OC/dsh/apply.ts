@@ -7,6 +7,8 @@
  *   bun OC/dsh/apply.ts --profile web
  *   bun OC/dsh/apply.ts --check         # 只检查是否与 OML 生成结果一致
  *   bun OC/dsh/apply.ts --revert        # 移除 OML 写入的标记块
+ *   bun OC/dsh/apply.ts --with-mcp      # dump 里没有 mcp-resources 时也插入 MCP 客户端
+ *                                       # （EAC 等精简内核：插件包在资源根，需显式开启）
  *
  * 约束：
  * - 只写 profile 级 patch（不写 home 级，避免影响 sdk-minimal 等缺插件的 profile）。
@@ -164,9 +166,10 @@ async function removeSkillLinks(): Promise<void> {
   }
 }
 
-function overlayFor(dump: string): DshOverlayInput {
+function overlayFor(dump: string, withMcp: boolean): DshOverlayInput {
   const has = (id: string): boolean => dump.includes(`id: ${id}`);
-  const mcpClient = has("mcp-resources");
+  // 部分精简内核（如 EAC 的 web-desktop）基础预设不含 mcp-resources，但插件包在资源根可解析。
+  const mcpClient = has("mcp-resources") || withMcp;
   const piAi = has("llm-pi-ai");
   const agentDefaultModel = has("agent-default-model");
   const acpModel = has("acp") ? { provider: "neko-olmr", model: "sensenova-6.8-flash" } : undefined;
@@ -248,7 +251,7 @@ async function main(): Promise<void> {
   const dump = resolveDump();
   if (dump === null) process.exit(2);
 
-  const overlay = overlayFor(dump);
+  const overlay = overlayFor(dump, hasFlag("--with-mcp"));
   const overlayBlock = renderDshOverlay(overlay);
   const patchCurrent = await readOr(patchPath, "# OML dsh profile patch\n[]\n");
   const agentsCurrent = await readOr(agentsPath, "");
