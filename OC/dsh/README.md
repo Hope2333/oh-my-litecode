@@ -88,7 +88,11 @@ yay -S deepseek-harness-eac-bin   # 5.3.6；Linux 最新版，上游 Windows 更
 - 首次启动 EAC 会生成 `~/.dsh/profiles/web-desktop`（patch 含 EAC 自己的插件树），
   退出后再写 OML；重跑 apply 幂等，不会覆盖 EAC 条目。
 - 基础预设里没有 `mcp-resources` 条目（但有 `@deepseek-ai/dsh-mcp-client` 插件包），
-  所以必须加 `--with-mcp`：
+  所以必须加 `--with-mcp`。
+- EAC 升级/迁移会重写 `profiles/web-desktop/cordis.patch.yml`（OML 块会被清空）。
+  因此 `web-desktop` 的 **模型与默认模型同时写进 `$DSH_HOME/settings.yaml` 用户层**
+  （`llm-pi-ai.providers.neko-olmr` + `agent-default-model`），该文件不会被 EAC 重置；
+  patch 仍保留一份用于当次启动与 MCP 挂载。
 
 ```bash
 export NEKO_OLMR_KEY=local
@@ -103,6 +107,8 @@ bun OC/dsh/apply.ts --profile web-desktop --with-mcp --check
 - `dsh --profile web-desktop --dump-config`（EAC 自带 node + dsh）含
   `llm-pi-ai.providers.neko-olmr`、`agent-default-model`、`mcp-multi-tools`、
   `mcp-codegraph`；无插件加载错误。
+- `dsh --profile headless "只回复两个字母：OK"`（EAC 内置 0.1.2-alpha.1）真实返回
+  `OK`，证明 settings 用户层的 provider 路由与默认模型可用。
 - 真机启动 EAC：dsh 子进程环境 `NEKO_OLMR_KEY=local`、`DSH_HOME=/home/miao/.dsh`；
   子进程树里实际出现 `mcp_server.py`（multi-tools）与 `codegraph serve --mcp`。
 - 8 个 `neko-*` 技能软链在 `~/.dsh/skills`，EAC 自带的 `eac-desktop-tips` 用户技能
@@ -115,7 +121,10 @@ bun OC/dsh/apply.ts --profile web-desktop --with-mcp --check
 - GUI 只继承**登录 shell** 环境；`export NEKO_OLMR_KEY=local` 必须在 `~/.zshrc`
   （已做），否则 provider 拿不到 key。
 - EAC 升级可能重写 `web-desktop` 的 patch 或迁移 profile；升级后重跑
-  `apply.ts --profile web-desktop --with-mcp` 即可。
+  `apply.ts --profile web-desktop --with-mcp` 即可（`--check` 会同时检查 patch、
+  AGENTS、技能软链与 `settings.yaml` 的用户层段）。
+- 若 UI 里模型突然消失：先跑 `--check`；漂移就重跑 apply。EAC 迁移只清 patch，
+  settings 用户层通常仍在，重跑后立即恢复。
 - 若启动报 `credentials-local: .../.credentials.yaml is readable beyond its owner
   (mode 644)`，执行 `chmod 600 ~/.dsh/.credentials.yaml`（这是 dsh 凭据层的安全检查，
   不是 OML 写入的；EAC 退出码 1、日志在 `~/.config/deepseek-harness-eac/logs/dsh-web.log`）。

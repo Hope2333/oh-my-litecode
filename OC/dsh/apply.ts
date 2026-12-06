@@ -10,6 +10,9 @@
  *   bun OC/dsh/apply.ts --with-mcp      # dump 里没有 mcp-resources 时也插入 MCP 客户端
  *                                       # （EAC 等精简内核：插件包在资源根，需显式开启）
  *
+ * EAC（profile=web-desktop）额外写 $DSH_HOME/settings.yaml 的用户层：
+ * EAC 升级/迁移会重写 profile patch，用户层不会被清；模型与默认模型放这里更耐久。
+ *
  * 约束：
  * - 只写 profile 级 patch（不写 home 级，避免影响 sdk-minimal 等缺插件的 profile）。
  * - 所有写入带标记块，重跑幂等；不覆盖用户已有条目，只追加/替换我们自己的块。
@@ -51,6 +54,7 @@ const dshHome = process.env.DSH_HOME ?? join(homedir(), ".dsh");
 const profileDir = join(dshHome, "profiles", profile);
 const patchPath = join(profileDir, "cordis.patch.yml");
 const agentsPath = join(dshHome, "AGENTS.md");
+const settingsPath = join(dshHome, "settings.yaml");
 const skillsSrcDir = join(import.meta.dir, "..", "omo", "skills");
 const skillsRoot = join(dshHome, "skills");
 
@@ -225,6 +229,76 @@ function overlayFor(dump: string, withMcp: boolean): DshOverlayInput {
   };
 }
 
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** 用户层 settings 里的 provider 段（与 profile patch 同形，但会被 dsh 用户层优先合并）。 */
+function settingsProvider(overlay: DshOverlayInput): Record<string, unknown> {
+  return {
+    displayName: overlay.provider.displayName,
+    apiKeyEnv: overlay.provider.apiKeyEnv,
+    api: "openai-completions",
+    baseURL: overlay.provider.baseURL,
+    ...(overlay.provider.defaultInput !== undefined ? { defaultInput: overlay.provider.defaultInput } : {}),
+    models: overlay.provider.models.map((m) => ({
+      id: m.id,
+      name: m.name,
+      contextWindow: m.contextWindow,
+      maxTokens: m.maxTokens,
+      ...(m.input !== undefined ? { input: m.input } : {}),
+    })),
+  };
+}
+
+function parseSettings(current: string): Record<string, unknown> {
+  if (current.trim() === "") return {};
+  const parsed: unknown = Bun.YAML.parse(current);
+  return asRecord(parsed);
+}
+
+function mergeSettings(current: string, overlay: DshOverlayInput): string {
+  const doc = parseSettings(current);
+  const piAi = asRecord(doc["llm-pi-ai"]);
+  const providers = asRecord(piAi.providers);
+  providers[overlay.provider.route] = settingsProvider(overlay);
+  doc["llm-pi-ai"] = { ...piAi, providers };
+  if (overlay.agentModel !== undefined) {
+    doc["agent-default-model"] = { provider: overlay.agentModel.provider, model: overlay.agentModel.model };
+  }
+  return Bun.YAML.stringify(doc, null, 2);
+}
+
+function settingsDrift(current: string, overlay: DshOverlayInput): string[] {
+  const doc = parseSettings(current);
+  const actual = asRecord(asRecord(doc["llm-pi-ai"]).providers)[overlay.provider.route];
+  const drift: string[] = [];
+  if (!Bun.deepEquals(actual, settingsProvider(overlay))) drift.push("llm-pi-ai.providers." + overlay.provider.route);
+  if (overlay.agentModel !== undefined) {
+    const expected = { provider: overlay.agentModel.provider, model: overlay.agentModel.model };
+    if (!Bun.deepEquals(doc["agent-default-model"], expected)) drift.push("agent-default-model");
+  }
+  return drift;
+}
+
+function stripSettings(current: string, route: string): string {
+  const doc = parseSettings(current);
+  const piAi = asRecord(doc["llm-pi-ai"]);
+  const providers = asRecord(piAi.providers);
+  if (!(route in providers)) return current;
+  delete providers[route];
+  if (Object.keys(providers).length === 0) delete piAi.providers;
+  else piAi.providers = providers;
+  if (Object.keys(piAi).length === 0) delete doc["llm-pi-ai"];
+  else doc["llm-pi-ai"] = piAi;
+  const dm = asRecord(doc["agent-default-model"]);
+  if (dm.provider === route) delete doc["agent-default-model"];
+  return Bun.YAML.stringify(doc, null, 2);
+}
+
 function charter(): string {
   return renderPortableCharter({
     worldview: "light",
@@ -255,6 +329,9 @@ async function main(): Promise<void> {
   const overlayBlock = renderDshOverlay(overlay);
   const patchCurrent = await readOr(patchPath, "# OML dsh profile patch\n[]\n");
   const agentsCurrent = await readOr(agentsPath, "");
+  // EAC 会重写 web-desktop 的 patch；用户层 settings.yaml 不会被清，模型/默认模型双写。
+  const withSettings = profile === "web-desktop";
+  const settingsCurrent = withSettings ? await readOr(settingsPath, "") : "";
 
   if (hasFlag("--check")) {
     const expectedPatch = upsertYaml(patchCurrent, overlayBlock);
@@ -268,7 +345,12 @@ async function main(): Promise<void> {
     console.log(`AGENTS: ${agentsOk ? "一致" : "漂移"}  ${agentsPath}`);
     console.log(`技能  : ${linksOk ? "一致" : "漂移"}  ${skillsRoot}（${links.length} 个）`);
     for (const l of links) if (!l.ok) console.log(`  漂移：${l.name} — ${l.note ?? "未知"}`);
-    if (!patchOk || !agentsOk || !linksOk) process.exit(1);
+    const sDrift = withSettings ? settingsDrift(settingsCurrent, overlay) : [];
+    if (withSettings) {
+      console.log(`settings: ${sDrift.length === 0 ? "一致" : "漂移"}  ${settingsPath}`);
+      for (const d of sDrift) console.log(`  漂移：${d}`);
+    }
+    if (!patchOk || !agentsOk || !linksOk || sDrift.length > 0) process.exit(1);
     return;
   }
 
@@ -277,6 +359,11 @@ async function main(): Promise<void> {
     await backupOnce(agentsPath);
     await writeAtomic(patchPath, stripYaml(patchCurrent));
     await writeAtomic(agentsPath, stripCharter(agentsCurrent));
+    if (withSettings) {
+      await backupOnce(settingsPath);
+      await writeAtomic(settingsPath, stripSettings(settingsCurrent, overlay.provider.route));
+      console.log(`已移除 OML settings 段：${settingsPath}`);
+    }
     await removeSkillLinks();
     console.log(`已移除 OML 块：${patchPath}`);
     console.log(`已移除 OML 块：${agentsPath}`);
@@ -287,11 +374,16 @@ async function main(): Promise<void> {
   await backupOnce(agentsPath);
   await writeAtomic(patchPath, upsertYaml(patchCurrent, overlayBlock));
   await writeAtomic(agentsPath, mergeCharter(agentsCurrent));
+  if (withSettings) {
+    await backupOnce(settingsPath);
+    await writeAtomic(settingsPath, mergeSettings(settingsCurrent, overlay));
+  }
   await syncSkillLinks();
 
   console.log(`profile: ${profile}`);
   console.log(`已写入：${patchPath}`);
   console.log(`已写入：${agentsPath}`);
+  if (withSettings) console.log(`已写入用户层：${settingsPath}`);
   console.log(`已写入技能软链：${skillsRoot}`);
   console.log("条目：" + [
     "skills",
