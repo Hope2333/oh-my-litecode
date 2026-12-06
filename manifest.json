@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T17:56:34.491Z",
+  "generatedAt": "2026-12-06T19:23:59.467Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -9,10 +9,10 @@
     ".opencode/tui.json": "bd6bc9722b57a357",
     "BUDGET.md": "946534e6768e5ea7",
     "MODULES.md": "be5b6e2cb4f8c25c",
-    "OC/dsh/README.md": "dc754880135c4046",
-    "OC/dsh/apply.ts": "0037bf06b9456a6e",
-    "OC/dsh/lib.test.ts": "c6c1f7bc0b49a8e0",
-    "OC/dsh/lib.ts": "078d063dd1b3c178",
+    "OC/dsh/README.md": "d91bdb0451fa1811",
+    "OC/dsh/apply.ts": "96160766281da3f1",
+    "OC/dsh/lib.test.ts": "94d6b80dae0a0cb6",
+    "OC/dsh/lib.ts": "605087ff0391f225",
     "OC/omo/README.md": "553c262641510307",
     "OC/omo/package.json": "adfe1e993ced706a",
     "OC/omo/skills/neko-atlas/SKILL.md": "2776e0b46750c386",

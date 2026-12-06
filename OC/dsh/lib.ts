@@ -192,3 +192,32 @@ export function renderDshOverlay(input: DshOverlayInput): string {
   return lines.join("\n") + "\n";
 }
 
+
+/** 凭据文件里是否已有指定 ref；启动环境有同名变量也算已配置。 */
+export function credentialConfigured(
+  current: string,
+  env: Record<string, string | undefined> = process.env,
+  ref = "NEKO_OLMR_KEY",
+): boolean {
+  if (env[ref] !== undefined) return true;
+  if (current.trim() === "") return false;
+  try {
+    const doc: unknown = Bun.YAML.parse(current);
+    const root = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? (doc as Record<string, unknown>) : {};
+    const refs = root["refs"];
+    if (refs === null || typeof refs !== "object" || Array.isArray(refs)) return false;
+    const value = (refs as Record<string, unknown>)[ref];
+    return typeof value === "string" && value !== "";
+  } catch {
+    return false;
+  }
+}
+
+/** 在保留注释/records 的前提下插入 refs.<ref>；文件为空时生成合法骨架。 */
+export function withCredentialRef(current: string, value: string, ref = "NEKO_OLMR_KEY"): string {
+  const entry = `  ${ref}: ${JSON.stringify(value)}`;
+  if (current.trim() === "") return `version: 1\nrefs:\n${entry}\n`;
+  if (/^refs:\s*$/m.test(current)) return current.replace(/^refs:\s*$/m, `refs:\n${entry}`);
+  if (/^records:\s*$/m.test(current)) return current.replace(/^records:\s*$/m, `refs:\n${entry}\nrecords:`);
+  return current.replace(/\s*$/, "") + `\nrefs:\n${entry}\n`;
+}

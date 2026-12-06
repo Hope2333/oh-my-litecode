@@ -11,10 +11,13 @@ dsh（DeepSeek Harness）是 Cordis 插件化的编码 agent 宿主。它没有 
 1. `$DSH_HOME/profiles/<profile>/cordis.patch.yml`
    - `mcp-client`（insert）：`multi-tools`、`codegraph` 两个 MCP 服务器。
    - `llm-pi-ai`：`neko-olmr` provider（OpenAI Chat Completions 协议，
-     `http://127.0.0.1:8100/v1`，key 走 `NEKO_OLMR_KEY`），模型：
+     `http://127.0.0.1:8100/v1`，key 引用 `NEKO_OLMR_KEY`），模型：
      `sensenova-6.8-flash`（默认，视觉）、`deepseek-flash`、`agnes-3.0-flash`（视觉）、
      `sensenova-6.8-flash-lite`。
    - `agent-default-model` 与 `acp`：默认模型设为 `neko-olmr/sensenova-6.8-flash`。
+   - `$DSH_HOME/.credentials.yaml` 的 `refs.NEKO_OLMR_KEY`：apply 发现缺失时自动写入
+     （优先启动环境的值，否则 `local`；权限 600）。dsh 的凭据服务按引用解析，
+     桌面 GUI 不依赖登录 shell 的 `export`。
 2. `$DSH_HOME/AGENTS.md`
    - 追加 `<!-- OML:CHARTER:BEGIN -->` 块：世界观（light）+ 工作纪律（light）+
      宿主无关的上下文纪律 + dsh 宿主说明。
@@ -33,15 +36,16 @@ profile 级的 `customSkillDirs`。把技能软链进用户根后，`acp` / `web
 ## 用法
 
 ```bash
-export NEKO_OLMR_KEY=local        # 网关 key；本机 NekoOLMR 用 local
-
-bun OC/dsh/apply.ts               # 默认 profile=acp
+bun OC/dsh/apply.ts               # 默认 profile=acp；会补 NEKO_OLMR_KEY 凭据 ref
 bun OC/dsh/apply.ts --profile web # 其他 profile（web/headless/sdk）
-bun OC/dsh/apply.ts --check       # 只检查是否漂移（CI 用；漂移 exit 1）
+bun OC/dsh/apply.ts --check       # 只检查是否漂移（CI 用；漂移/缺凭据 exit 1）
 bun OC/dsh/apply.ts --revert      # 移除 OML 块与技能软链，回到用户原配置
 bun OC/dsh/apply.ts --profile web-desktop --with-mcp   # EAC：基础预设无 mcp-resources
 bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet  # 同时启用桌宠
 ```
+
+不想把 key 存进 dsh 凭据文件时，仍可在启动前 `export NEKO_OLMR_KEY=...`；启动环境
+优先于凭据文件。NekoOLMR 本机网关用 `local` 即可。
 
 `--with-mcp` 只影响「dump 里没有 `mcp-resources` 条目」的精简内核（典型是 EAC 的
 `web-desktop`）：插件包在资源根可解析，但基础预设没挂客户端；显式插入后 MCP 才能用。
@@ -96,11 +100,10 @@ yay -S deepseek-harness-eac-bin   # 5.3.6；Linux 最新版，上游 Windows 更
   patch 仍保留一份用于当次启动与 MCP 挂载。
 
 ```bash
-export NEKO_OLMR_KEY=local
 /usr/bin/dsh-eac-shell            # 首次启动 → 看到界面后完全退出
 bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet
 bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet --check
-/usr/bin/dsh-eac-shell            # 重新打开生效
+/usr/bin/dsh-eac-shell            # 重新打开生效（凭据已写入，无需 export）
 ```
 
 ### 娱乐插件（桌宠）
@@ -123,7 +126,8 @@ headless Chromium 截图右下角出现蓝发女仆桌宠及关闭按钮。桌�
 - `dsh --profile headless "只回复两个字母：OK"`（EAC 内置 0.1.2-alpha.1）真实返回
   `OK`，证明 settings 用户层的 provider 路由与默认模型可用。
 - 桌宠：页面预加载含 `dsh-pet/client.js`，headless Chromium 渲染确认右下角出现桌宠。
-- 真机启动 EAC：dsh 子进程环境 `NEKO_OLMR_KEY=local`、`DSH_HOME=/home/miao/.dsh`；
+- 真机启动 EAC：dsh 子进程 `DSH_HOME=/home/miao/.dsh`；`NEKO_OLMR_KEY` 由
+  `~/.dsh/.credentials.yaml` 的 `refs` 解析（不再依赖 GUI 继承登录 shell 环境）；
   子进程树里实际出现 `mcp_server.py`（multi-tools）与 `codegraph serve --mcp`。
 - 8 个 `neko-*` 技能软链在 `~/.dsh/skills`，EAC 自带的 `eac-desktop-tips` 用户技能
   不被覆盖。
@@ -132,8 +136,10 @@ headless Chromium 截图右下角出现蓝发女仆桌宠及关闭按钮。桌�
 
 注意：
 
-- GUI 只继承**登录 shell** 环境；`export NEKO_OLMR_KEY=local` 必须在 `~/.zshrc`
-  （已做），否则 provider 拿不到 key。
+- GUI 的启动环境不一定继承登录 shell；因此 key 默认存 dsh 凭据文件
+  `~/.dsh/.credentials.yaml` 的 `refs.NEKO_OLMR_KEY`（apply 自动补，权限 600）。
+  若报 `llm-pi-ai: no credential for provider route "neko-olmr"`，先跑
+  `apply.ts --check`；缺凭据就重跑 apply，或通过 Web「模型」页保存 key。
 - EAC 升级可能重写 `web-desktop` 的 patch 或迁移 profile；升级后重跑
   `apply.ts --profile web-desktop --with-mcp` 即可（`--check` 会同时检查 patch、
   AGENTS、技能软链与 `settings.yaml` 的用户层段）。

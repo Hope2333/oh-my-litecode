@@ -21,15 +21,17 @@
  */
 
 import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  credentialConfigured,
   renderDshOverlay,
   stripBlock,
   stripYaml,
   upsertBlock,
   upsertYaml,
+  withCredentialRef,
   type DshOverlayInput,
 } from "./lib.ts";
 import { CHARTER_BEGIN, CHARTER_END, renderPortableCharter } from "../../packages/core/src/prompt/portable.ts";
@@ -75,6 +77,8 @@ const profileDir = join(dshHome, "profiles", profile);
 const patchPath = join(profileDir, "cordis.patch.yml");
 const agentsPath = join(dshHome, "AGENTS.md");
 const settingsPath = join(dshHome, "settings.yaml");
+const credentialsPath = join(dshHome, ".credentials.yaml");
+const CREDENTIAL_REF = "NEKO_OLMR_KEY";
 const skillsSrcDir = join(import.meta.dir, "..", "omo", "skills");
 const skillsRoot = join(dshHome, "skills");
 
@@ -319,6 +323,15 @@ function stripSettings(current: string, route: string): string {
   return Bun.YAML.stringify(doc, null, 2);
 }
 
+async function ensureCredentialRef(): Promise<"present" | "written"> {
+  const current = await readOr(credentialsPath, "");
+  if (credentialConfigured(current)) return "present";
+  await backupOnce(credentialsPath);
+  await writeAtomic(credentialsPath, withCredentialRef(current, process.env[CREDENTIAL_REF] ?? "local"));
+  await chmod(credentialsPath, 0o600);
+  return "written";
+}
+
 function charter(): string {
   return renderPortableCharter({
     worldview: "light",
@@ -353,6 +366,7 @@ async function main(): Promise<void> {
   // EAC 会重写 web-desktop 的 patch；用户层 settings.yaml 不会被清，模型/默认模型双写。
   const withSettings = profile === "web-desktop";
   const settingsCurrent = withSettings ? await readOr(settingsPath, "") : "";
+  const credentialsCurrent = await readOr(credentialsPath, "");
 
   if (hasFlag("--check")) {
     const expectedPatchBase = upsertYaml(patchCurrent, overlayBlock);
@@ -372,7 +386,9 @@ async function main(): Promise<void> {
       console.log(`settings: ${sDrift.length === 0 ? "一致" : "漂移"}  ${settingsPath}`);
       for (const d of sDrift) console.log(`  漂移：${d}`);
     }
-    if (!patchOk || !agentsOk || !linksOk || sDrift.length > 0) process.exit(1);
+    const credOk = credentialConfigured(credentialsCurrent);
+    console.log(`凭据  : ${credOk ? "已配置" : "缺失"}  ${credentialsPath}（${CREDENTIAL_REF}）`);
+    if (!patchOk || !agentsOk || !linksOk || sDrift.length > 0 || !credOk) process.exit(1);
     return;
   }
 
@@ -403,11 +419,13 @@ async function main(): Promise<void> {
     await writeAtomic(settingsPath, mergeSettings(settingsCurrent, overlay));
   }
   await syncSkillLinks();
+  const credential = await ensureCredentialRef();
 
   console.log(`profile: ${profile}`);
   console.log(`已写入：${patchPath}`);
   console.log(`已写入：${agentsPath}`);
   if (withSettings) console.log(`已写入用户层：${settingsPath}`);
+  console.log(`凭据：${credential === "written" ? "已写入" : "已存在"} ${credentialsPath}（${CREDENTIAL_REF}）`);
   console.log(`已写入技能软链：${skillsRoot}`);
   console.log("条目：" + [
     "skills",
@@ -417,9 +435,6 @@ async function main(): Promise<void> {
     overlay.ids.acpModel !== undefined ? "acp-model" : null,
     withPet ? "pet" : null,
   ].filter((x) => x !== null).join(" / "));
-  if (process.env.NEKO_OLMR_KEY === undefined) {
-    console.log("提示：使用 neko-olmr 前先 export NEKO_OLMR_KEY=local（或你的网关 key）。");
-  }
   console.log(`校验：dsh --profile ${profile} --dump-config | grep -A3 'id: llm-pi-ai'`);
 }
 

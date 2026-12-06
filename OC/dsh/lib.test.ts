@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CFG_MARK,
+  credentialConfigured,
   findBlock,
   hasBlock,
   prepareYamlBase,
@@ -9,6 +10,7 @@ import {
   stripYaml,
   upsertBlock,
   upsertYaml,
+  withCredentialRef,
   type DshOverlayInput,
 } from "./lib.ts";
 
@@ -123,5 +125,33 @@ describe("charter 块", () => {
     const base = "# 用户自己的说明\n";
     const once = upsertBlock(base, "<!-- B -->\n章程\n<!-- E -->\n", mark);
     expect(stripBlock(once, mark).trim()).toBe("# 用户自己的说明");
+  });
+});
+
+describe("凭据 ref", () => {
+  test("空文件生成 version/refs 骨架", () => {
+    const out = withCredentialRef("", "local");
+    expect(out).toBe('version: 1\nrefs:\n  NEKO_OLMR_KEY: "local"\n');
+  });
+
+  test("已有 refs 时插到 refs 下并保留 records", () => {
+    const base = 'version: 1\nrefs:\n  OTHER: "x"\nrecords:\n  a/b:\n    kind: grant\n';
+    const out = withCredentialRef(base, "local");
+    expect(out).toContain('  NEKO_OLMR_KEY: "local"');
+    expect(out).toContain("  OTHER: \"x\"");
+    expect(out).toContain("records:\n  a/b:");
+  });
+
+  test("没有 refs 时插在 records 前", () => {
+    const base = "version: 1\nrecords:\n  a/b:\n    kind: grant\n";
+    const out = withCredentialRef(base, "local");
+    expect(out.indexOf("refs:")).toBeLessThan(out.indexOf("records:"));
+    expect(out).toContain('  NEKO_OLMR_KEY: "local"');
+  });
+
+  test("已配置判定：refs / 环境变量 / 缺失", () => {
+    expect(credentialConfigured('version: 1\nrefs:\n  NEKO_OLMR_KEY: "local"\n', {})).toBe(true);
+    expect(credentialConfigured("version: 1\n", { NEKO_OLMR_KEY: "x" })).toBe(true);
+    expect(credentialConfigured("version: 1\n", {})).toBe(false);
   });
 });
