@@ -9,6 +9,7 @@
  *   bun OC/dsh/apply.ts --revert        # 移除 OML 写入的标记块
  *   bun OC/dsh/apply.ts --with-mcp      # dump 里没有 mcp-resources 时也插入 MCP 客户端
  *                                       # （EAC 等精简内核：插件包在资源根，需显式开启）
+ *   bun OC/dsh/apply.ts --with-pet      # EAC 桌宠：挂载 dsh-pet + dsh-pet-settings
  *
  * EAC（profile=web-desktop）额外写 $DSH_HOME/settings.yaml 的用户层：
  * EAC 升级/迁移会重写 profile patch，用户层不会被清；模型与默认模型放这里更耐久。
@@ -34,6 +35,25 @@ import {
 import { CHARTER_BEGIN, CHARTER_END, renderPortableCharter } from "../../packages/core/src/prompt/portable.ts";
 
 const CHARTER_MARK = { begin: CHARTER_BEGIN, end: CHARTER_END };
+const PET_MARK = { begin: "# EAC:ENTERTAINMENT:BEGIN", end: "# EAC:ENTERTAINMENT:END" };
+
+/** EAC 自带资产插件：页面桌宠与设置分区；其他 profile 无此资产，不写。 */
+function petBlock(): string {
+  return [
+    PET_MARK.begin,
+    "# 桌宠：dsh-pet（页面右下角浮动宠物）+ 设置分区（设置 → 桌宠）",
+    "- insert:",
+    "    - id: pet",
+    "      name: 'dsh-pet'",
+    "      config:",
+    "        size: 260",
+    "        position: bottom-right",
+    "- insert:",
+    "    - id: pet-settings",
+    "      name: 'dsh-pet-settings'",
+    PET_MARK.end,
+  ].join("\n");
+}
 
 function argValue(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -327,6 +347,7 @@ async function main(): Promise<void> {
 
   const overlay = overlayFor(dump, hasFlag("--with-mcp"));
   const overlayBlock = renderDshOverlay(overlay);
+  const withPet = profile === "web-desktop" && hasFlag("--with-pet");
   const patchCurrent = await readOr(patchPath, "# OML dsh profile patch\n[]\n");
   const agentsCurrent = await readOr(agentsPath, "");
   // EAC 会重写 web-desktop 的 patch；用户层 settings.yaml 不会被清，模型/默认模型双写。
@@ -334,7 +355,8 @@ async function main(): Promise<void> {
   const settingsCurrent = withSettings ? await readOr(settingsPath, "") : "";
 
   if (hasFlag("--check")) {
-    const expectedPatch = upsertYaml(patchCurrent, overlayBlock);
+    const expectedPatchBase = upsertYaml(patchCurrent, overlayBlock);
+    const expectedPatch = withPet ? upsertBlock(expectedPatchBase, petBlock(), PET_MARK) : expectedPatchBase;
     const expectedAgents = mergeCharter(agentsCurrent);
     const patchOk = expectedPatch === patchCurrent;
     const agentsOk = expectedAgents === agentsCurrent;
@@ -357,7 +379,8 @@ async function main(): Promise<void> {
   if (hasFlag("--revert")) {
     await backupOnce(patchPath);
     await backupOnce(agentsPath);
-    await writeAtomic(patchPath, stripYaml(patchCurrent));
+    const stripped = stripYaml(patchCurrent);
+    await writeAtomic(patchPath, withPet ? stripBlock(stripped, PET_MARK) : stripped);
     await writeAtomic(agentsPath, stripCharter(agentsCurrent));
     if (withSettings) {
       await backupOnce(settingsPath);
@@ -372,7 +395,8 @@ async function main(): Promise<void> {
 
   await backupOnce(patchPath);
   await backupOnce(agentsPath);
-  await writeAtomic(patchPath, upsertYaml(patchCurrent, overlayBlock));
+  const nextPatch = upsertYaml(patchCurrent, overlayBlock);
+  await writeAtomic(patchPath, withPet ? upsertBlock(nextPatch, petBlock(), PET_MARK) : nextPatch);
   await writeAtomic(agentsPath, mergeCharter(agentsCurrent));
   if (withSettings) {
     await backupOnce(settingsPath);
@@ -391,6 +415,7 @@ async function main(): Promise<void> {
     overlay.ids.piAi ? "provider" : null,
     overlay.ids.agentDefaultModel ? "default-model" : null,
     overlay.ids.acpModel !== undefined ? "acp-model" : null,
+    withPet ? "pet" : null,
   ].filter((x) => x !== null).join(" / "));
   if (process.env.NEKO_OLMR_KEY === undefined) {
     console.log("提示：使用 neko-olmr 前先 export NEKO_OLMR_KEY=local（或你的网关 key）。");

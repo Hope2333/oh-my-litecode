@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T17:47:16.011Z",
+  "generatedAt": "2026-12-06T17:56:34.491Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -9,8 +9,8 @@
     ".opencode/tui.json": "bd6bc9722b57a357",
     "BUDGET.md": "946534e6768e5ea7",
     "MODULES.md": "be5b6e2cb4f8c25c",
-    "OC/dsh/README.md": "8528f5f19fe1411a",
-    "OC/dsh/apply.ts": "2e5889b221a74940",
+    "OC/dsh/README.md": "dc754880135c4046",
+    "OC/dsh/apply.ts": "0037bf06b9456a6e",
     "OC/dsh/lib.test.ts": "c6c1f7bc0b49a8e0",
     "OC/dsh/lib.ts": "078d063dd1b3c178",
     "OC/omo/README.md": "553c262641510307",

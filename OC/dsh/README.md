@@ -40,6 +40,7 @@ bun OC/dsh/apply.ts --profile web # 其他 profile（web/headless/sdk）
 bun OC/dsh/apply.ts --check       # 只检查是否漂移（CI 用；漂移 exit 1）
 bun OC/dsh/apply.ts --revert      # 移除 OML 块与技能软链，回到用户原配置
 bun OC/dsh/apply.ts --profile web-desktop --with-mcp   # EAC：基础预设无 mcp-resources
+bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet  # 同时启用桌宠
 ```
 
 `--with-mcp` 只影响「dump 里没有 `mcp-resources` 条目」的精简内核（典型是 EAC 的
@@ -97,10 +98,22 @@ yay -S deepseek-harness-eac-bin   # 5.3.6；Linux 最新版，上游 Windows 更
 ```bash
 export NEKO_OLMR_KEY=local
 /usr/bin/dsh-eac-shell            # 首次启动 → 看到界面后完全退出
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp --check
+bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet
+bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet --check
 /usr/bin/dsh-eac-shell            # 重新打开生效
 ```
+
+### 娱乐插件（桌宠）
+
+EAC 自带但默认不挂载的 `dsh-pet`（页面右下角浮动桌宠，28 个手绘动画、可拖拽、
+点击互动）与 `dsh-pet-settings`（设置页「桌宠」分区）。`--with-pet` 会在
+`cordis.patch.yml` 追加独立的 `EAC:ENTERTAINMENT` 块；它与 OML 块互不覆盖，
+`--revert --with-pet` 只移除该块。
+
+已真机验证（2026-12-06）：Web 页面 modulepreload 含 `dsh-pet/client.js`；
+headless Chromium 截图右下角出现蓝发女仆桌宠及关闭按钮。桌宠大小/位置可在页面
+齿轮面板调整；启用/停用开关在 设置 → 桌宠。另有 `dsh-whale-widget`（余额小鲸鱼）
+同为 EAC 自带资产，需要时可照同样方式加一条 insert。
 
 验证证据（2026-12-06）：
 
@@ -109,6 +122,7 @@ bun OC/dsh/apply.ts --profile web-desktop --with-mcp --check
   `mcp-codegraph`；无插件加载错误。
 - `dsh --profile headless "只回复两个字母：OK"`（EAC 内置 0.1.2-alpha.1）真实返回
   `OK`，证明 settings 用户层的 provider 路由与默认模型可用。
+- 桌宠：页面预加载含 `dsh-pet/client.js`，headless Chromium 渲染确认右下角出现桌宠。
 - 真机启动 EAC：dsh 子进程环境 `NEKO_OLMR_KEY=local`、`DSH_HOME=/home/miao/.dsh`；
   子进程树里实际出现 `mcp_server.py`（multi-tools）与 `codegraph serve --mcp`。
 - 8 个 `neko-*` 技能软链在 `~/.dsh/skills`，EAC 自带的 `eac-desktop-tips` 用户技能
