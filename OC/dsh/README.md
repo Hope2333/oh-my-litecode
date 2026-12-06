@@ -116,6 +116,9 @@ bun OC/dsh/apply.ts --profile web-desktop --with-mcp --check
   （已做），否则 provider 拿不到 key。
 - EAC 升级可能重写 `web-desktop` 的 patch 或迁移 profile；升级后重跑
   `apply.ts --profile web-desktop --with-mcp` 即可。
+- 若启动报 `credentials-local: .../.credentials.yaml is readable beyond its owner
+  (mode 644)`，执行 `chmod 600 ~/.dsh/.credentials.yaml`（这是 dsh 凭据层的安全检查，
+  不是 OML 写入的；EAC 退出码 1、日志在 `~/.config/deepseek-harness-eac/logs/dsh-web.log`）。
 - 当前 Linux 包（5.3.6）落后 Windows（6.0.1）。等上游发新 Linux deb 时升级 AUR 包，
   并复跑 `--check`。
 
