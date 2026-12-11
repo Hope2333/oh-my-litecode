@@ -57,6 +57,11 @@ describe("buildBatchCompleteNotice", () => {
     expect(text).toContain("完成 9")
     expect(text).not.toContain("t1 t2")
   })
+  test("取消单列，不粉饰成完成", () => {
+    const text = buildBatchCompleteNotice({ ids: ["t1", "t2"], failedIds: [], cancelledIds: ["t1"] })
+    expect(text).toContain("完成 1")
+    expect(text).toContain("取消 1（t1）")
+  })
   test("带总用时", () => {
     const text = buildBatchCompleteNotice({ ids: ["t1"], failedIds: [], durationMs: 192_000 })
     expect(text).toContain("用时 3m12s")

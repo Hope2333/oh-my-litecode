@@ -49,16 +49,21 @@ export function buildFailureNotice(input: { task: { id: string; error?: string }
 export function buildBatchCompleteNotice(input: {
   ids: string[]
   failedIds: string[]
+  /** 取消是终态但不是「完成」；不单列会把取消粉饰成成功。 */
+  cancelledIds?: string[]
   durationMs?: number
 }): string {
-  const done = input.ids.length - input.failedIds.length
+  const cancelledIds = input.cancelledIds ?? []
+  const done = input.ids.length - input.failedIds.length - cancelledIds.length
   const ids = input.ids.length > 8 ? "" : `（${input.ids.join(" ")}）`
   const fail =
     input.failedIds.length > 0 ? `，失败 ${input.failedIds.length}（${input.failedIds.join(" ")}）` : ""
+  const cancel =
+    cancelledIds.length > 0 ? `，取消 ${cancelledIds.length}（${cancelledIds.join(" ")}）` : ""
   const dur = input.durationMs === undefined ? "" : ` · 用时 ${formatDuration(input.durationMs)}`
   const next =
     input.failedIds.length > 0
       ? `；取失败结果 omo_task action=status taskId=${input.failedIds[0] ?? ""}，可 action=resume`
       : "；取结果 omo_task action=status"
-  return `<system-reminder>[后台完成] 同批结束：完成 ${done}${fail}${ids}${dur}${next}</system-reminder>`
+  return `<system-reminder>[后台完成] 同批结束：完成 ${done}${fail}${cancel}${ids}${dur}${next}</system-reminder>`
 }

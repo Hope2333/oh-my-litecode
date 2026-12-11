@@ -199,7 +199,7 @@ export interface ThirdUpgradeOptions {
   now?: number
   /** 触发装/升的命令执行器（默认 fire-and-forget spawn） */
   spawn?: (cmd: string[]) => void
-  /** 查 npm 最新版本的网络函数（默认 fetch，10s 超时） */
+  /** 查 npm 最新版本的网络函数（默认 fetch，3s 超时；工具调用不能被离线网络拖住 10s） */
   fetchLatest?: (npm: string) => Promise<string | undefined>
 }
 
@@ -243,7 +243,7 @@ export async function runThirdUpgrade(opts: ThirdUpgradeOptions): Promise<{ resu
     (async (npm: string): Promise<string | undefined> => {
       try {
         const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(npm)}/latest`, {
-          signal: AbortSignal.timeout(10_000),
+          signal: AbortSignal.timeout(3_000),
         })
         if (!res.ok) return undefined
         const body = (await res.json()) as { version?: string }

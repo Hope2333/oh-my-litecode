@@ -418,6 +418,7 @@ function flushBatchNotice(state: HostState, rep: TaskRecord): void {
   )
   const ids = batch.map((t) => t.id)
   const failedIds = batch.filter((t) => t.status === "failed").map((t) => t.id)
+  const cancelledIds = batch.filter((t) => t.status === "cancelled").map((t) => t.id)
   const createdAt = batch.map((t) => t.createdAt)
   const startedAtMin = createdAt.length === 0 ? Number.NaN : Math.min(...createdAt)
   state.notifyParent(
@@ -426,9 +427,46 @@ function flushBatchNotice(state: HostState, rep: TaskRecord): void {
     buildBatchCompleteNotice({
       ids,
       failedIds,
+      cancelledIds,
       ...(Number.isFinite(startedAtMin) ? { durationMs: Date.now() - startedAtMin } : {}),
     }),
   )
+}
+
+/**
+ * TTL 回收：把超时任务标 failed **并中止仍在跑的子会话**。
+ *
+ * 只改账面不改进程会造出「假结束」：t798 的账本 14:20 已 failed，子会话到 14:22
+ * 还在干活，并发槽位被释放、用户却仍为它付费。结束必须同时作用于账本和进程。
+ * 失败通知也在这里发——过期的 runChild 回来时状态已是 failed，transition 不再成立，
+ * 不能再指望它自己 notify。
+ */
+async function reapStale(state: HostState): Promise<void> {
+  const ttl = state.config.tasks?.ttlMs ?? 1_800_000
+  const now = Date.now()
+  const stale = Object.values(state.store.tasks).filter((t) => !isTerminal(t.status) && now - t.updatedAt > ttl)
+  if (stale.length === 0) return
+  // 先杀进程，再写账本：abort 失败也不能让任务继续以 running 占着槽位。
+  const sessionIds = stale.flatMap((t) => (t.sessionId === undefined ? [] : [t.sessionId]))
+  await Promise.allSettled(sessionIds.map((sessionId) => state.client.abortSession({ sessionId })))
+  state.store = expire(state.store, now, ttl)
+  state.saveTasks(state.store)
+  for (const before of stale) {
+    const after = state.store.tasks[before.id]
+    if (after === undefined || after.status !== "failed") continue
+    if (before.parentSessionId !== undefined) {
+      const remaining = batchSiblings(state.store, after).filter((t) => !isTerminal(t.status)).length
+      state.notifyParent(
+        before.parentSessionId,
+        after.id,
+        buildFailureNotice({
+          task: { id: after.id, ...(after.error === undefined ? {} : { error: after.error }) },
+          remaining,
+        }),
+      )
+    }
+    flushBatchNotice(state, after)
+  }
 }
 
 function runChild(
@@ -798,12 +836,8 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
     async execute(args, ctx: ToolContext) {
       bump(`task.${args.action}`)
       // watchdog（DSH 论文的 TTL 监督，分级 L1）：每次工具调用顺手扫一遍超时任务。
-      // 只在真有 stale 时写盘，避免每次调用都改状态文件。
-      const ttl = state.config.tasks?.ttlMs ?? 1_800_000
-      const hasStale = Object.values(state.store.tasks).some(
-        (t) => !isTerminal(t.status) && Date.now() - t.updatedAt > ttl,
-      )
-      if (hasStale) state.saveTasks(expire(state.store, Date.now(), ttl))
+      // 真结束 = abort 子会话 + 写账本 + 通知父会话；只在真有 stale 时写盘。
+      await reapStale(state)
       if (args.action === "status") {
         const list = args.taskId !== undefined
           ? allTasks(state.store).filter((t) => t.id === args.taskId)
@@ -834,6 +868,9 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
         if (!r.ok) return r.reason
         state.store = r.store
         state.saveTasks(state.store)
+        // 取消也是「结束」：若同批最后一个未终态的是被取消者，等它的后台汇总必须补发，
+        // 否则 pendingBatch 永远悬着，父会话再也收不到「同批结束」。
+        flushBatchNotice(state, r.task)
         return `已中止 ${id}`
       }
       if (args.action === "resume") {

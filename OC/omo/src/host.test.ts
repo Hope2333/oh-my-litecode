@@ -20,13 +20,14 @@ type FakeClient = TaskClient & {
   notified: Array<{ sessionId: string; text: string; noReply?: boolean }>
 }
 
-function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) => number } = {}): FakeClient {
+function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) => number; abortable?: (input: { text: string }) => boolean } = {}): FakeClient {
   const created: string[] = []
   const createdMeta: Array<{ parentID?: string; title: string }> = []
   const renamed: Array<{ sessionId: string; title: string }> = []
   const aborted: string[] = []
   const prompts: Array<{ sessionId: string; agent?: string; model?: { providerID: string; modelID: string }; text: string }> = []
   const notified: Array<{ sessionId: string; text: string; noReply?: boolean }> = []
+  const waiters = new Map<string, () => void>()
   return {
     created,
     createdMeta,
@@ -53,12 +54,19 @@ function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) 
         ...(input.agent === undefined ? {} : { agent: input.agent }),
         ...(input.model === undefined ? {} : { model: input.model }),
       })
-      if (opts.delayMs !== undefined) await Bun.sleep(opts.delayMs({ text: input.text }))
-      if (opts.hang === true) return new Promise<never>(() => {})
+      if (opts.abortable?.({ text: input.text }) === true) {
+        // 可被 abortSession 唤醒的“长任务”：用于验证取消/超时确实结束了进程等待。
+        await new Promise<void>((resolve) => waiters.set(input.sessionId, resolve))
+      } else {
+        if (opts.delayMs !== undefined) await Bun.sleep(opts.delayMs({ text: input.text }))
+        if (opts.hang === true) return new Promise<never>(() => {})
+      }
       return { text: "子会话完成" }
     },
     async abortSession({ sessionId }) {
       aborted.push(sessionId)
+      waiters.get(sessionId)?.()
+      waiters.delete(sessionId)
     },
     async lastAssistantText() {
       return ""
@@ -1064,6 +1072,37 @@ describe("任务续接", () => {
     expect(client.notified[0]!.text).toContain("完成 2")
   })
 
+  test("最后一个未终态兄弟被 cancel 时，后台汇总必须补发", async () => {
+    // 慢任务先挂起 → 快任务完成时只能记账；随后 cancel 慢任务，pendingBatch 必须收尾。
+    const client = fakeClient({ abortable: ({ text }) => text.includes("慢任务") })
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: resolveConfig({}), notifyDebounceMs: 20 },
+    )
+    const task = hooks.tool!["omo_task"]!
+    const slow = await task.execute(
+      { action: "run", task: "后台慢任务描述足够长", category: "quick", background: true },
+      toolCtx("ses_cancel"),
+    )
+    const slowText = typeof slow === "string" ? slow : slow.output
+    const slowId = /已派发 (t\d+)/.exec(slowText)?.[1]
+    expect(slowId).toBeDefined()
+    await task.execute(
+      { action: "run", task: "后台快任务描述足够长", category: "quick", background: true },
+      toolCtx("ses_cancel"),
+    )
+    await Bun.sleep(120)
+    expect(client.notified.length).toBe(0)
+
+    await task.execute({ action: "cancel", taskId: slowId }, toolCtx("ses_cancel"))
+    await Bun.sleep(80)
+
+    expect(client.notified.length).toBe(1)
+    expect(client.notified[0]!.sessionId).toBe("ses_cancel")
+    expect(client.notified[0]!.text).toContain("同批结束")
+    expect(client.notified[0]!.text).toContain("取消 1")
+  })
+
   test("纯前台批次保持静默（不打扰用户）", async () => {
     const client = fakeClient()
     const hooks = await createHostCore(
@@ -1147,6 +1186,43 @@ describe("watchdog（TTL 回收，DSH 论文 L1）", () => {
 
     expect(text).toContain("failed")
     expect(text).toContain("超时")
+  })
+
+  test("超时回收必须中止仍在跑的子会话，并通知父会话", async () => {
+    const stale = {
+      version: 1,
+      tasks: {
+        t1: {
+          id: "t1",
+          depth: 0,
+          description: "超时但子会话还在跑的任务",
+          category: "quick",
+          status: "running",
+          sessionId: "ses_stale",
+          parentSessionId: "ses_main",
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      },
+    }
+    await mkdir(stateDir, { recursive: true })
+    await writeFile(join(stateDir, "tasks.json"), JSON.stringify(stale), "utf8")
+
+    const client = fakeClient()
+    const hooks = await createHostCore(
+      { directory: dir, client },
+      { skillRoots: [skillsRoot], stateDir, config: { tasks: { ttlMs: 1000 } }, notifyDebounceMs: 1 },
+    )
+    const call = hooks["tool"]?.["omo_task"] as unknown as {
+      execute: (a: unknown, c: unknown) => Promise<string | { output: string }>
+    }
+    await call.execute({ action: "status", all: true }, {})
+    await Bun.sleep(30)
+
+    // 只改账面不改进程 = 假结束：子会话必须真的被 abort。
+    expect(client.aborted).toContain("ses_stale")
+    // 父会话必须收到失败通知，否则用户只看到任务消失。
+    expect(client.notified.some((n) => n.sessionId === "ses_main" && n.text.includes("超时"))).toBe(true)
   })
 })
 
