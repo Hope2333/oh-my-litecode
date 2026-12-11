@@ -40,16 +40,16 @@ bun OC/dsh/apply.ts               # 默认 profile=acp；会补 NEKO_OLMR_KEY �
 bun OC/dsh/apply.ts --profile web # 其他 profile（web/headless/sdk）
 bun OC/dsh/apply.ts --check       # 只检查是否漂移（CI 用；漂移/缺凭据 exit 1）
 bun OC/dsh/apply.ts --revert      # 移除 OML 块与技能软链，回到用户原配置
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp   # EAC：基础预设无 mcp-resources
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet  # 同时启用桌宠
+bun OC/dsh/apply.ts --profile desktop --with-mcp   # 官方桌面（当前）
+bun OC/dsh/apply.ts --profile desktop --with-mcp --check
 ```
 
 不想把 key 存进 dsh 凭据文件时，仍可在启动前 `export NEKO_OLMR_KEY=...`；启动环境
 优先于凭据文件。NekoOLMR 本机网关用 `local` 即可。
 
-`--with-mcp` 只影响「dump 里没有 `mcp-resources` 条目」的精简内核（典型是 EAC 的
-`web-desktop`）：插件包在资源根可解析，但基础预设没挂客户端；显式插入后 MCP 才能用。
-默认不加，避免给不支持的 profile 造出无法加载的条目。
+`--with-mcp` 只影响「dump 里没有 `mcp-resources` 条目」的精简内核。官方 desktop 的基础
+预设需要显式挂 MCP 客户端；加上后 multi-tools / codegraph 才会启动。默认不加，避免给
+不支持的 profile 造出无法加载的条目。
 ```
 
 改完 OML 的章程/纪律后重跑 `apply.ts` 即可同步；`--check` 可放进门禁。
@@ -67,102 +67,50 @@ bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet  # 同时启用�
 - 冒烟后 `--check` 一致，幂等成立。
 - 技能改走 `$DSH_HOME/skills` 软链后复验：ACP 与 `dsh headless` 都列出全部 8 个
   `neko-*` 技能（2026-12-05）。
-- Desktop（`deepseek-harness-desktop-bin` 0.2.0rc.2）：启动一次成功初始化
-  `~/.dsh/profiles/desktop` 并保留我们的 patch；用副本 profile 绕过 Electron
-  独占后 `--dump-config` 确认 `llm-pi-ai.providers.neko-olmr`、
-  `agent-default-model`、`mcp-multi-tools`、`mcp-codegraph` 均生效。Desktop 自带
-  CLI 也拒绝 `--dump-config`（profile 名硬检查），故条目级验证只能走副本 profile。
+- 官方 Desktop 0.2.3alpha.4 的真机验证见下一节（2026-12-12）。
 
-## EAC Desktop（推荐，已真机验证 2026-12-06）
+## 官方 Desktop（当前默认，已真机验证 2026-12-12）
 
-[EAC-Desktop](https://github.com/Ebony-Vinyl/EAC-Desktop)（揽尽万象，MIT，~4k★）是
-基于 dsh 的 Tauri 桌面工作台：随包 Node/dsh 运行时、插件目录与启停、皮肤、DPX
-环境、快照/体检/回滚。它比官方 Electron 壳更轻，且插件生态是它的主线，不是“核心壳”。
+`deepseek-harness-desktop`（源码版 0.2.3alpha.4）是官方 Electron 壳；**不要用**旧的
+`deepseek-harness-desktop-bin 0.2.0rc.2`（仅核心壳，已否决并卸载），也不再用 EAC。
 
-安装（AUR，重打包上游 Debian 构建）：
+安装（AUR 源码构建，约 15–25 分钟）：
 
 ```bash
-yay -S deepseek-harness-eac-bin   # 5.3.6；Linux 最新版，上游 Windows 更新更快
+yay -S deepseek-harness-desktop   # 或 makepkg -f -e --noconfirm
+/usr/bin/deepseek-harness-desktop # 首次启动，看到界面后完全退出
+bun OC/dsh/apply.ts --profile desktop --with-mcp
+bun OC/dsh/apply.ts --profile desktop --with-mcp --check
+/usr/bin/deepseek-harness-desktop # 重新打开
 ```
 
-适配要点：
+要点：
 
-- EAC 5.3.6 内置 dsh **0.1.2-alpha.1**，桌面 profile 名是 **`web-desktop`**；
-  Linux 上实际使用宿主 `~/.dsh`（`DSH_HOME=/home/miao/.dsh`），不是 README 描述的
-  DPX 隔离目录。
-- 首次启动 EAC 会生成 `~/.dsh/profiles/web-desktop`（patch 含 EAC 自己的插件树），
-  退出后再写 OML；重跑 apply 幂等，不会覆盖 EAC 条目。
-- 基础预设里没有 `mcp-resources` 条目（但有 `@deepseek-ai/dsh-mcp-client` 插件包），
-  所以必须加 `--with-mcp`。
-- EAC 升级/迁移会重写 `profiles/web-desktop/cordis.patch.yml`（OML 块会被清空）。
-  因此 `web-desktop` 的 **模型与默认模型同时写进 `$DSH_HOME/settings.yaml` 用户层**
-  （`llm-pi-ai.providers.neko-olmr` + `agent-default-model`），该文件不会被 EAC 重置；
-  patch 仍保留一份用于当次启动与 MCP 挂载。
-
-```bash
-/usr/bin/dsh-eac-shell            # 首次启动 → 看到界面后完全退出
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet
-bun OC/dsh/apply.ts --profile web-desktop --with-mcp --with-pet --check
-/usr/bin/dsh-eac-shell            # 重新打开生效（凭据已写入，无需 export）
-```
-
-### 娱乐插件（桌宠）
-
-EAC 自带但默认不挂载的 `dsh-pet`（页面右下角浮动桌宠，28 个手绘动画、可拖拽、
-点击互动）与 `dsh-pet-settings`（设置页「桌宠」分区）。`--with-pet` 会在
-`cordis.patch.yml` 追加独立的 `EAC:ENTERTAINMENT` 块；它与 OML 块互不覆盖，
-`--revert --with-pet` 只移除该块。
-
-已真机验证（2026-12-06）：Web 页面 modulepreload 含 `dsh-pet/client.js`；
-headless Chromium 截图右下角出现蓝发女仆桌宠及关闭按钮。桌宠大小/位置可在页面
-齿轮面板调整；启用/停用开关在 设置 → 桌宠。另有 `dsh-whale-widget`（余额小鲸鱼）
-同为 EAC 自带资产，需要时可照同样方式加一条 insert。
-
-验证证据（2026-12-06）：
-
-- `dsh --profile web-desktop --dump-config`（EAC 自带 node + dsh）含
-  `llm-pi-ai.providers.neko-olmr`、`agent-default-model`、`mcp-multi-tools`、
-  `mcp-codegraph`；无插件加载错误。
-- `dsh --profile headless "只回复两个字母：OK"`（EAC 内置 0.1.2-alpha.1）真实返回
-  `OK`，证明 settings 用户层的 provider 路由与默认模型可用。
-- 桌宠：页面预加载含 `dsh-pet/client.js`，headless Chromium 渲染确认右下角出现桌宠。
-- 真机启动 EAC：dsh 子进程 `DSH_HOME=/home/miao/.dsh`；`NEKO_OLMR_KEY` 由
-  `~/.dsh/.credentials.yaml` 的 `refs` 解析（不再依赖 GUI 继承登录 shell 环境）；
-  子进程树里实际出现 `mcp_server.py`（multi-tools）与 `codegraph serve --mcp`。
-- 8 个 `neko-*` 技能软链在 `~/.dsh/skills`，EAC 自带的 `eac-desktop-tips` 用户技能
-  不被覆盖。
-- Web UI 正常 `web-ready`，无 page-error（EAC 自身的 `remote.session` 页面告警与
-  OML 无关）。
-
-注意：
-
-- GUI 的启动环境不一定继承登录 shell；因此 key 默认存 dsh 凭据文件
-  `~/.dsh/.credentials.yaml` 的 `refs.NEKO_OLMR_KEY`（apply 自动补，权限 600）。
-  若报 `llm-pi-ai: no credential for provider route "neko-olmr"`，先跑
-  `apply.ts --check`；缺凭据就重跑 apply，或通过 Web「模型」页保存 key。
-- EAC 升级可能重写 `web-desktop` 的 patch 或迁移 profile；升级后重跑
-  `apply.ts --profile web-desktop --with-mcp` 即可（`--check` 会同时检查 patch、
-  AGENTS、技能软链与 `settings.yaml` 的用户层段）。
-- 若 UI 里模型突然消失：先跑 `--check`；漂移就重跑 apply。EAC 迁移只清 patch，
-  settings 用户层通常仍在，重跑后立即恢复。
-- 若启动报 `credentials-local: .../.credentials.yaml is readable beyond its owner
-  (mode 644)`，执行 `chmod 600 ~/.dsh/.credentials.yaml`（这是 dsh 凭据层的安全检查，
-  不是 OML 写入的；EAC 退出码 1、日志在 `~/.config/deepseek-harness-eac/logs/dsh-web.log`）。
-- 当前 Linux 包（5.3.6）落后 Windows（6.0.1）。等上游发新 Linux deb 时升级 AUR 包，
-  并复跑 `--check`。
-
-## 官方 Desktop（Electron，备选）
-
-`deepseek-harness-desktop`（源码版，0.2.3alpha.4）是官方 Electron 壳；**不要用**
-`deepseek-harness-desktop-bin 0.2.0rc.2`（旧、仅核心壳，用户已否决并卸载）。它与
-EAC 不冲突，但两者各自带运行时；一般选 EAC 即可。若确需官方版：
-
+- 官方内核 `deepseek-harness 0.2.3.alpha4-1` 与 desktop 包必须同版本。Desktop 自带
+  runtime（Node/Python/Electron），不依赖系统 node。
 - Desktop 独占 `$DSH_HOME/profiles/desktop`，npm 版 `dsh` 拒绝对该 profile
-  `--dump-config`；验证时复制 profile 为 `desktop-oml-probe` 绕过名字检查，测完删除。
-- 步骤：启动一次 → 完全退出 → `bun OC/dsh/apply.ts --profile desktop` →
-  `--check` → 重开。
-- 官方 Desktop 的 profile 初始化保留已有 `cordis.patch.yml`；每次升级替换运行时后
-  重跑 apply。
+  `--dump-config`；`apply.ts` 的 `resolveDump()` 自动回退到 `web` 模板做条目探测。
+- 官方 desktop 的 provider/默认模型写在 `profiles/desktop/cordis.patch.yml`；当前
+  **不读** `~/.dsh/settings.yaml`（该文件不存在）。apply 对 desktop 写 patch、AGENTS、
+  技能软链与凭据 ref，重跑幂等。
+- `--with-mcp` 后 `multi-tools` / `codegraph` MCP 子进程真实启动；不加则基础预设
+  不挂 MCP 客户端。
+- 真机验证（2026-12-12）：桌面 UI 正常；`新会话 → 工作区 tmp → 只回复两个字母：OK`，
+  7 秒返回 `OK`，用量 24.1K tok，模型 SenseNova 6.8 Flash；provider、凭据、MCP、
+  8 个 `neko-*` 技能均生效。
+- 构建坑：系统 `/usr/bin/node` 缺 `libcrypto.so.4`，构建需 PATH 前置 `/usr/local/bin`；
+  pnpm 走 npmjs 极慢，需 `DSH_DESKTOP_NPM_REGISTRY=https://registry.npmmirror.com`；
+  Node tarball 用 npmmirror，Python standalone 用 `gh-proxy.com`；运行时缓存放到
+  `apps/desktop/.desktop-build/downloads`，`makepkg -C` 会清掉，需在解包后重放。
+- KWin 阴影规则：新窗口 class 是 `deepseek-ai-dsh-desktop`（resourceName
+  `deepseek-harness`），规则需 `wmclasscomplete=false`，`decorationpolicy=shadow`
+  才会匹配（KWin 6.8 的 complete 模式会拼成 `name class`，精确匹配必失败）。
+
+### EAC（历史，已卸载）
+
+EAC 5.3.6 内置 dsh 0.1.2-alpha.1，桌面 profile 为 `web-desktop`，曾用
+`--with-mcp --with-pet`。2026-12-12 已卸载并切换到官方桌面；旧 `dsh-eac-shell`
+窗口规则不再匹配。
 
 ## 没有移植什么（诚实缺口）
 
