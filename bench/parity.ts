@@ -72,6 +72,8 @@ function stubState(): HostState {
     sessionImages: new Set<string>(),
     sessionText: new Map(),
     sessionTitles: new Map<string, string>(),
+    sessionAgents: new Map<string, string>(),
+    sessionDrafts: new Set<string>(),
     pendingBatch: new Map<string, boolean>(),
     ownership: {},
     paQueue: {},

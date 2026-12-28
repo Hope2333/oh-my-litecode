@@ -220,6 +220,64 @@ describe("createHostCore", () => {
     expect(out4.system[0]).not.toContain("## 视觉")
   })
 
+  test("计划草稿阶段：plan/prometheus 未出草稿时提示，plan_exit 被拒；出草稿后放行", async () => {
+    const hooks = await createHostCore(
+      { directory: dir, client: fakeClient() },
+      { skillRoots: [skillsRoot], stateDir },
+    )
+    await hooks["chat.message"]!(
+      { sessionID: "ses_plan", agent: "plan" },
+      { message: {} as never, parts: [{ type: "text", text: "写个迁移计划" } as never] },
+    )
+    const out1 = { system: [] as string[] }
+    await hooks["experimental.chat.system.transform"]!({ sessionID: "ses_plan", model: {} as never }, out1)
+    expect(out1.system[0]).toContain("计划草稿阶段（强制）")
+    expect(out1.system[0]).toContain("## 草稿（Draft）")
+
+    const before = hooks["tool.execute.before"]
+    expect(before).toBeTypeOf("function")
+    await expect(
+      before!({ tool: "plan_exit", sessionID: "ses_plan", callID: "c1" }, { args: {} } as never),
+    ).rejects.toThrow("计划草稿阶段未完成")
+    await expect(
+      before!({ tool: "read", sessionID: "ses_plan", callID: "c2" }, { args: {} } as never),
+    ).resolves.toBeUndefined()
+
+    await hooks.event!({
+      event: {
+        type: "message.part.updated",
+        properties: {
+          part: { type: "text", sessionID: "ses_plan", messageID: "m1", text: "## 草稿（Draft）\n目标：迁移" },
+        },
+      },
+    } as never)
+    await expect(
+      before!({ tool: "plan_exit", sessionID: "ses_plan", callID: "c3" }, { args: {} } as never),
+    ).resolves.toBeUndefined()
+
+    const out2 = { system: [] as string[] }
+    await hooks["experimental.chat.system.transform"]!({ sessionID: "ses_plan", model: {} as never }, out2)
+    expect(out2.system[0]).not.toContain("计划草稿阶段（强制）")
+
+    // Prometheus 也强制草稿阶段
+    await hooks["chat.message"]!(
+      { sessionID: "ses_prom", agent: "prometheus" },
+      { message: {} as never, parts: [{ type: "text", text: "给个计划" } as never] },
+    )
+    const out3 = { system: [] as string[] }
+    await hooks["experimental.chat.system.transform"]!({ sessionID: "ses_prom", model: {} as never }, out3)
+    expect(out3.system[0]).toContain("计划草稿阶段（强制）")
+
+    // 普通 agent 不受影响
+    await hooks["chat.message"]!(
+      { sessionID: "ses_build", agent: "build" },
+      { message: {} as never, parts: [{ type: "text", text: "改代码" } as never] },
+    )
+    const out4 = { system: [] as string[] }
+    await hooks["experimental.chat.system.transform"]!({ sessionID: "ses_build", model: {} as never }, out4)
+    expect(out4.system[0]).not.toContain("计划草稿阶段")
+  })
+
   test("注册 5 个网关 + 1 个兼容位，旧 OMO 的工具名一个都没有", async () => {
     const hooks = await createHostCore(
       { directory: dir, client: fakeClient() },

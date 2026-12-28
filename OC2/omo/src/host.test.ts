@@ -46,7 +46,7 @@ describe("createOc2Host", () => {
     const hooks = await createOc2Host({ directory: dir, client: {} }, { skillRoots, stateDir, config: {} })
 
     expect(Object.keys(hooks).sort()).toEqual(
-      ["chat.message", "config", "event", "experimental.chat.system.transform", "experimental.session.compacting", "permission.ask", "tool"].sort(),
+      ["chat.message", "config", "event", "experimental.chat.system.transform", "experimental.session.compacting", "permission.ask", "tool", "tool.execute.before"].sort(),
     )
     expect(Object.keys(hooks["tool"] ?? {}).sort()).toEqual(
       ["omo_admin", "omo_channel", "omo_knowledge", "omo_mcp", "omo_task", "skill"].sort(),

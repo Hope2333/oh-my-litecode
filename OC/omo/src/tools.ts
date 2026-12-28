@@ -131,6 +131,10 @@ export type HostState = {
   sessionImages: Set<string>
   /** sessionID → 会话标题（含隶属链），供子会话在自己的系统提示里看到「我是谁」。 */
   sessionTitles: Map<string, string>
+  /** sessionID → 当前 agent 名（chat.message 的 agent 字段），用于 plan 草稿阶段判定。 */
+  sessionAgents: Map<string, string>
+  /** 已完成「## 草稿（Draft）」阶段的 sessionID（助手文本里出现过草稿标题）。 */
+  sessionDrafts: Set<string>
   /** 会话所有权账本：裁决谁能删/改写会话（unknown = 可能是人类建的，需 PA）。 */
   ownership: OwnershipLedger
   saveOwnership(next: OwnershipLedger): void

@@ -10,7 +10,7 @@
 | 注入技能索引条目 | 40 | 40 | 291 全量 → 只留 40 |
 | 持久记忆条目 | 60 | 0（空库零成本） | 吸收 working-memory + dreams + snippets（三类：fact/antipattern/snippet）；仅头部 12 条注入 |
 | 压缩摘要块 | 无上限（模型自主） | 0 | 吸收 opencode-acp；只注入模型显式压缩的块，不预注入 |
-| Hook 数量 | 8 | 6（config / event / chat.message / system.transform / compaction / tool） | 旧 OMO 57 个 hook 目录；compaction 于 2026-11-15 加入，记账理由见下 |
+| Hook 数量 | 8 | 8（config / event / chat.message / system.transform / compaction / tool / permission.ask / tool.execute.before） | 旧 OMO 57 个 hook 目录；compaction 于 2026-11-15 加入；permission.ask 与 tool.execute.before 于 v3 加入（plan draft 门禁：无草稿拒绝 plan_exit） |
 | 工具数量 | 14 | 6（omo_task / omo_knowledge / omo_admin / omo_mcp / omo_channel / skill 兼容位） | 旧 OMO ~25 个工具；v2 把 7 个细粒度工具折叠成 3 网关，v3 加 MCP 网关（换来宿主 4 个 MCP 的工具 schema 全部不进提示）；2026-11-18 加 omo_channel 团队频道工具，工具数 5→6，仍在 14 以内 |
 | 网关 action 槽位 | 29 | 28（omo_task 5 / omo_knowledge 3 / omo_admin 14 / omo_mcp 3 / omo_channel 3） | **真实复杂度货币**：折叠工具不减少模型要读的分支，所以按 action 计数；加一个必须删一个。2026-11-14 加 `slop_check`+`team_list`(+2)、并把 `model_show`/`model_set` 合并为 `model`(+op)(−1)、`memory_forget`/`memory_reinforce` 合并为 `memory_edit`(−1)，净 0。2026-11-16 加 `mcp`(+1) 与 omo_mcp 3 槽，同时把 `measure`/`context`/`stats` 合并为 `status`(−2)、`memory_add`/`memory_list`/`memory_edit` 合并为 `memory`(+op)(−2)，净 0。2026-11-17 加 `pa`(+1) 管会话删除/改写授权，同时把 `compress_add`/`compress_list`/`decompress` 合并为 `compress`(+op)(−2)，净 −1。2026-11-18 加 `omo_channel` 3 action（post/read/list）— 团队横向通信，独立工具非能力走私；基线实为 25（非 26），上限 26→29 保留 +1 余量 |
 | 常驻 MCP | 3 | 0（OML 自身） | 宿主现存 8 个属被改造对象 |
@@ -27,6 +27,8 @@
 | 内置技能（按需骨架，无运行时成本） | 不设上限 | 新增 `OC/omo/skills/neko-video-distill/SKILL.md` + `OC/omo/skills/neko-reverse/SKILL.md` | 2026-11-18 记账（工程哲学第三批）：视频蒸馏（仓颉类）与逆向（REA/Craft 类）两个**按需专业骨架**——只给工作流与发现指引（omo_knowledge/suggestMcp/查缺口报 owner），明确标注外部模型/工具未内置、未验证、需 owner 授权才装，不假装可用。随 builtinSkills 根自动扫描发现（实测两技能均被发现、frontmatter 解析正确）。零 hook / 零 tool / 零 action / 零运行时依赖 / 零 token（按需加载）。不占任何受控预算类别，按 A10 书面记账 |
 
 | 内核纯模块（无副作用） | 不设上限 | 新增 `tasks/notify.ts`（+`notify.test.ts`）；`client.ts`/`tools.ts`/`host.ts` 接线 | 2026-11-21 记账：后台任务完成通知模板 + 去重合并（纯函数零 IO）。唤醒走 `client.session.promptAsync`（`body.noReply`），宿主按父会话 1500ms 窗口分组 flush，timer.unref 不阻进程退出。零新 tool/action/hook/运行时依赖；提示只在后台任务终态时注入，空闲 0 tok。OC2 未实现 notifyParentSession → 静默跳过（不假装成功）。按 A10 书面记账 |
+
+| 内核纯模块（无副作用） | 不设上限 | 新增 `prompt/plan-draft.ts`（+`plan-draft.test.ts`）；`host.ts` 接线 `chat.message` / `event` / `system.transform` / `tool.execute.before` | 2026-12-13 记账：计划草稿阶段强制——草稿标题 `## 草稿（Draft）` 检测 + plan/prometheus 提示 + `plan_exit` 门禁；hook 7→8（上限 8 内）；零新 tool / action / 依赖 | 
 
 ## 当前实测（2026-11-13）
 

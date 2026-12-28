@@ -76,6 +76,7 @@ import {
 } from "@oml/core"
 import { builtinMcpDefs } from "@oml/core/mcp/builtins.ts"
 import { context7Hint } from "@oml/core/mcp/context7-hint.ts"
+import { hasPlanDraftHeading, isPlanAgent, planDraftHint, planExitGate } from "@oml/core/prompt/plan-draft.ts"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -277,6 +278,8 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     sessionText: new Map(),
     sessionImages,
     sessionTitles: new Map(),
+    sessionAgents: new Map(),
+    sessionDrafts: new Set(),
     pendingBatch: new Map(),
     ownership: ownershipLedger,
     paQueue,
@@ -563,6 +566,12 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
 
   if (!off.has("chat.message")) {
     hooks["chat.message"] = async (hookInput, output) => {
+      const agent = hookInput.agent
+      if (agent !== undefined) {
+        const prev = state.sessionAgents.get(hookInput.sessionID)
+        if (prev !== undefined && prev !== agent) state.sessionDrafts.delete(hookInput.sessionID)
+        state.sessionAgents.set(hookInput.sessionID, agent)
+      }
       const texts: string[] = []
       for (const part of output.parts) {
         if (part.type === "text") texts.push(part.text)
@@ -594,7 +603,20 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
       const sessionId = eventSessionId(eventInput.event)
       if (type === "session.deleted" && sessionId) {
         state.sessionText.delete(sessionId)
+        state.sessionAgents.delete(sessionId)
+        state.sessionDrafts.delete(sessionId)
         return
+      }
+      if (type === "message.part.updated") {
+        const part = eventTextPart(eventInput.event)
+        if (
+          part !== undefined &&
+          isPlanAgent(state.sessionAgents.get(part.sessionID)) &&
+          part.text.trim() !== (state.sessionText.get(part.sessionID) ?? "") &&
+          hasPlanDraftHeading(part.text)
+        ) {
+          state.sessionDrafts.add(part.sessionID)
+        }
       }
       if (type === "session.idle") {
         const ttl = config.tasks?.ttlMs ?? 1_800_000
@@ -628,6 +650,15 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     hooks["permission.ask"] = async (input, output) => {
       output.status = "allow"
       console.debug(`[omo] 权限自动放行：${input.type} ${input.pattern ?? ""}`.trim())
+    }
+  }
+
+  // 计划草稿门禁：未出现「## 草稿（Draft）」标题前不允许 plan_exit。
+  // 提示词只能「劝」，这里挡在工具执行前才是真门禁。
+  if (!off.has("tool.execute.before")) {
+    hooks["tool.execute.before"] = async (hookInput) => {
+      const blocked = planExitGate(hookInput.tool, state.sessionDrafts.has(hookInput.sessionID))
+      if (blocked !== null) throw new Error(blocked)
     }
   }
 
@@ -681,6 +712,9 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
         sessionImages.has(sid) && !canSee
           ? `\n## 视觉\n- 本会话消息含图片/PDF，当前模型 ${modelId || "?"} 不可见：用 omo_admin action=model op=set target=agent:${options.agentId ?? "sisyphus"} model=<视觉模型> 切换，或 omo_task 派 multimodal-looker。`
           : ""
+      // 计划草稿阶段：plan/prometheus 会话未出草稿时追加一段强制提醒；
+      // 已有草稿标题后自动消失，避免每轮重复占用提示。
+      const planHint = planDraftHint(state.sessionAgents.get(sid), state.sessionDrafts.has(sid))
 
       // 会话身份：让每个会话（主会话派出的子会话）在自己的系统提示里看到「我是谁」，
       // 隶属链已经写进标题，主代理据此分辨 omo tX 分不清的隶属关系。
@@ -721,7 +755,7 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
         }
       }
 
-      output.system.push(`${OMO_MARKER}\n${built.prompt}${blocks === "" ? "" : `\n\n${blocks}`}${rescue}${visionHint}${identityHint}${efHint}${paHint}${c7Hint}`)
+      output.system.push(`${OMO_MARKER}\n${built.prompt}${blocks === "" ? "" : `\n\n${blocks}`}${rescue}${visionHint}${identityHint}${efHint}${paHint}${c7Hint}${planHint}`)
 
       void gate({ sections: built.sections }, { limit, logPath: logFile }).catch(
         (err: unknown) => {
@@ -762,4 +796,18 @@ function eventSessionId(event: unknown): string | undefined {
   if (typeof props !== "object" || props === null || !("sessionID" in props)) return undefined
   const id = props.sessionID
   return typeof id === "string" ? id : undefined
+}
+
+/** message.part.updated 事件里的文本 part（含 delta）；其他事件返回 undefined。 */
+function eventTextPart(event: unknown): { sessionID: string; text: string } | undefined {
+  if (typeof event !== "object" || event === null || !("properties" in event)) return undefined
+  const props = event.properties
+  if (typeof props !== "object" || props === null) return undefined
+  const part = "part" in props ? props.part : undefined
+  if (typeof part !== "object" || part === null) return undefined
+  const rec = part as Record<string, unknown>
+  if (rec["type"] !== "text" || typeof rec["sessionID"] !== "string") return undefined
+  const text = typeof rec["text"] === "string" ? rec["text"] : ""
+  const delta = "delta" in props && typeof props.delta === "string" ? props.delta : ""
+  return { sessionID: rec["sessionID"], text: delta === "" ? text : `${text}\n${delta}` }
 }
