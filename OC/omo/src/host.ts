@@ -50,6 +50,7 @@ import {
   expire,
   isTerminal,
   parseConfigText,
+  parseJsonc,
   resolveModel,
   resolveConfig,
   pruneTerminal,
@@ -79,7 +80,7 @@ import {
 import { builtinMcpDefs } from "@oml/core/mcp/builtins.ts"
 import { context7Hint } from "@oml/core/mcp/context7-hint.ts"
 import { hasPlanDraftHeading, isPlanAgent, planDraftHint, planExitGate } from "@oml/core/prompt/plan-draft.ts"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { sdkTaskClient, type TaskClient } from "./client.ts"
 import { buildTools, latestText, type HostState } from "./tools.ts"
@@ -139,6 +140,41 @@ async function readConfigFile(path: string): Promise<string | undefined> {
   }
 }
 
+/** 宿主配置可能是 opencode.json 或 opencode.jsonc（v1 远程就是 jsonc）。 */
+async function readHostConfigRaw(): Promise<{ path: string; raw: Record<string, unknown> } | undefined> {
+  for (const name of ["opencode.json", "opencode.jsonc"]) {
+    const path = join(hostConfigDir(), name)
+    const text = await readConfigFile(path)
+    if (text === undefined) continue
+    try {
+      const parsed = parseJsonc(text)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        return { path, raw: parsed as Record<string, unknown> }
+      }
+    } catch {
+      // 配置损坏时继续尝试下一种，读不到就当空
+    }
+  }
+  return undefined
+}
+
+async function resolveHostConfigPath(preferred?: string): Promise<string> {
+  const candidates = [
+    preferred,
+    join(hostConfigDir(), "opencode.json"),
+    join(hostConfigDir(), "opencode.jsonc"),
+  ].filter((p): p is string => p !== undefined)
+  for (const p of candidates) {
+    try {
+      await access(p)
+      return p
+    } catch {
+      // 不存在
+    }
+  }
+  return preferred ?? join(hostConfigDir(), "opencode.json")
+}
+
 /**
  * 配置查找顺序：项目 oml.json → 用户 oml.json → 内置默认。
  * 无论有无 oml.json，都会再叠加一层原版 OMO 配置兼容（OML 自己的键优先），
@@ -156,26 +192,23 @@ async function loadConfig(directory: string): Promise<{ config: OmlConfig; sourc
   return { config: mergeOmo(resolveConfig(parseConfigText("{}").config), omo), source: "(builtin)" }
 }
 
-/** 读宿主 opencode.json 的插件列表（3rd systems 升级判定 missing 用；读不到给空）。 */
+/** 读宿主 opencode.json(c) 的插件列表（3rd systems 升级判定 missing 用；读不到给空）。 */
 async function hostPluginList(): Promise<string[]> {
-  try {
-    const text = await readFile(join(hostConfigDir(), "opencode.json"), "utf8")
-    const raw = JSON.parse(text) as { plugin?: unknown }
-    const list = Array.isArray(raw.plugin) ? raw.plugin : []
-    return list.filter((x): x is string => typeof x === "string")
-  } catch {
-    return []
-  }
+  const found = await readHostConfigRaw()
+  if (found === undefined) return []
+  const raw = found.raw
+  const list = Array.isArray(raw["plugin"]) ? raw["plugin"] : Array.isArray(raw["plugins"]) ? raw["plugins"] : []
+  return list.filter((x): x is string => typeof x === "string")
 }
 
-/** 读宿主 opencode.json 的 mcp 段（读不到给空，不猜）。 */
+/** 读宿主 opencode.json(c) 的 mcp 段（读不到给空，不猜）。 */
 async function readHostMcpDefs(): Promise<Record<string, McpDef>> {
-  try {
-    const text = await readFile(join(hostConfigDir(), "opencode.json"), "utf8")
-    const raw = JSON.parse(text) as { mcp?: unknown }
-    if (typeof raw.mcp !== "object" || raw.mcp === null) return {}
-    const out: Record<string, McpDef> = {}
-    for (const [id, value] of Object.entries(raw.mcp as Record<string, unknown>)) {
+  const found = await readHostConfigRaw()
+  if (found === undefined) return {}
+  const raw = found.raw
+  if (typeof raw.mcp !== "object" || raw.mcp === null) return {}
+  const out: Record<string, McpDef> = {}
+  for (const [id, value] of Object.entries(raw.mcp as Record<string, unknown>)) {
       if (typeof value !== "object" || value === null) continue
       const d = value as Record<string, unknown>
       const command = Array.isArray(d["command"])
@@ -193,9 +226,6 @@ async function readHostMcpDefs(): Promise<Record<string, McpDef>> {
       }
     }
     return out
-  } catch {
-    return {}
-  }
 }
 
 /** OML 显式配置优先；OMO 只补空缺。 */
@@ -436,9 +466,9 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     return { ...builtinMcpDefs(), ...(options.mcpDefs ?? (await readHostMcpDefs())) }
   },
   async writeHostMcp(catalog) {
-    const path = options.hostConfigPath ?? join(hostConfigDir(), "opencode.json")
+    const path = await resolveHostConfigPath(options.hostConfigPath)
     const text = await readFile(path, "utf8")
-    const raw = JSON.parse(text) as Record<string, unknown>
+    const raw = parseJsonc(text) as Record<string, unknown>
     const { config: nextConfig, changed } = applyMcpToHost(raw, catalog)
     if (changed.length > 0) {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-")

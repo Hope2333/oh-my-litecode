@@ -65,6 +65,11 @@ function stripJsonc(text: string): string {
   return out.replace(/,(\s*[}\]])/g, "$1")
 }
 
+/** 解析 JSONC（行注释与尾逗号）；宿主 opencode.jsonc 与 OMO 兼容配置共用。 */
+export function parseJsonc(text: string): unknown {
+  return JSON.parse(stripJsonc(text))
+}
+
 function asRecord(v: unknown): Record<string, unknown> | undefined {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
 }
@@ -155,7 +160,7 @@ export async function loadOmoCompat(paths: readonly string[] = omoCompatPaths())
       continue
     }
     try {
-      const parsed: unknown = JSON.parse(stripJsonc(text))
+      const parsed: unknown = parseJsonc(text)
       return { ...mapOmoConfig(parsed), path }
     } catch (err) {
       return {

@@ -1387,4 +1387,27 @@ for await (const chunk of Bun.stdin.stream()) {
     const after = JSON.parse(await Bun.file(hostConfigPath).text()) as { mcp: Record<string, { enabled?: boolean }> }
     expect(after.mcp["fake"]?.enabled).toBe(false)
   })
+
+  test("宿主配置为 opencode.jsonc（v1 远程）时也能读取与回写", async () => {
+    const work = await mkdtemp(join(tmpdir(), "oml-mcpjsonc-"))
+    dirs.push(work)
+    const hostConfigPath = join(work, "opencode.jsonc")
+    await writeFile(
+      hostConfigPath,
+      `{\n  // 远程 v1 的配置就是 jsonc\n  "mcp": { "fake": { "command": ["echo"], "enabled": false, } },\n}\n`,
+      "utf8",
+    )
+    const def = { command: ["echo"], enabled: false }
+    const hooks = await createHostCore(
+      { directory: work, client: fakeClient() },
+      { skillRoots: [skillsRoot], stateDir: join(work, "state"), mcpDefs: { fake: def }, hostConfigPath },
+    )
+    const admin = hooks.tool!["omo_admin"]!
+    const synced = await admin.execute({ action: "mcp", op: "sync" }, toolCtx())
+    expect(typeof synced === "string" ? synced : synced.output).toContain("同步 2 个")
+    const enabled = await admin.execute({ action: "mcp", op: "enable", target: "fake" }, toolCtx())
+    expect(typeof enabled === "string" ? enabled : enabled.output).toContain("已启用")
+    const written = JSON.parse(await Bun.file(hostConfigPath).text()) as { mcp: Record<string, { enabled?: boolean }> }
+    expect(written.mcp["fake"]?.enabled).toBe(true)
+  })
 })

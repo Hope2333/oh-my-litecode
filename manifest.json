@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T21:30:14.275Z",
+  "generatedAt": "2026-12-28T22:11:58.703Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -26,8 +26,8 @@
     "OC/omo/skills/neko-video-distill/SKILL.md": "e3bda505bb18eff6",
     "OC/omo/src/channel-tool.test.ts": "963eccee40eb884e",
     "OC/omo/src/client.ts": "d938659baaeb3da9",
-    "OC/omo/src/host.test.ts": "853b0db91ad9ae1d",
-    "OC/omo/src/host.ts": "27a000ddcbb47f18",
+    "OC/omo/src/host.test.ts": "7e80bc41de57bc62",
+    "OC/omo/src/host.ts": "9943395f8a2c2b50",
     "OC/omo/src/index.ts": "3510c1620cc0fbaf",
     "OC/omo/src/tools.ts": "4c55bf7e058ef728",
     "OC/omo/src/web.ts": "a7a2477452d56e6b",
@@ -128,7 +128,7 @@
     "packages/core/src/channel/board.test.ts": "de203b9e9bc8d161",
     "packages/core/src/channel/board.ts": "8b969050e08f1a42",
     "packages/core/src/compat/omo.test.ts": "c4a61d7ebcd105d1",
-    "packages/core/src/compat/omo.ts": "43ecfb62353228fa",
+    "packages/core/src/compat/omo.ts": "91f5e375d5e5a467",
     "packages/core/src/compress/store.test.ts": "03da054098c58c5c",
     "packages/core/src/compress/store.ts": "79e98e5ee48afac7",
     "packages/core/src/compress/tool-result.test.ts": "9b2e39ff8b8d590e",
