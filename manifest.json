@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T21:29:25.236Z",
+  "generatedAt": "2026-12-28T21:30:14.275Z",
   "files": {
     ".gitignore": "c622eb4736e61475",
     ".opencode/.gitignore": "663a068e76d264d0",
@@ -43,7 +43,7 @@
     "OC2/omo/src/host.ts": "2a00bcfda5502426",
     "OC2/omo/src/index.ts": "a09aae20275973c2",
     "OC2/omo/src/v2-types.ts": "3069b5af3102668d",
-    "README.md": "3f33fbf6a0ad10ac",
+    "README.md": "761c2389f0197bed",
     "bench/ab-long.ts": "fb40446ea63451ef",
     "bench/ab-task.ts": "86bc90d09fb7da07",
     "bench/ab.sh": "981aef82142d2596",

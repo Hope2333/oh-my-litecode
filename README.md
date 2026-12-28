@@ -43,6 +43,19 @@ export { default } from "file:///home/miao/Projects/OML/OC/omo/src/index.ts"
 插件只挂 4 个 hook 位（`event` / `chat.message` / `experimental.chat.system.transform` / `tool`），
 系统提示只在 `system.transform` 一处注入，并带 `<!-- omo:system -->` 标记防重复。
 
+## 宿主路径隔离（v1 / v2 并存）
+
+所有宿主路径解析统一走 `packages/core/src/paths.ts`，不硬编码 `~/.config/opencode`：
+
+- `configDir` = `OPENCODE_CONFIG_DIR` → `$XDG_CONFIG_HOME/opencode` → `~/.config/opencode`
+- `dataDir` = `$XDG_DATA_HOME/opencode`（默认 `~/.local/share/opencode`）
+- `cacheDir` = `$XDG_CACHE_HOME/opencode`（默认 `~/.cache/opencode`）
+- `stateDir` = `OML_STATE_DIR` → `$XDG_STATE_HOME/oml` → `~/.local/state/oml`
+
+v1 隔离部署（如 `opencode1` wrapper）导出上述 XDG 环境变量即可自动隔离 OML 配置、插件缓存、技能根与任务状态。
+CLI 另支持全局 `--config-dir <目录>`，以及 `OML_OPENCODE_BIN=opencode1` 指定宿主二进制。
+旧的默认目录配置/状态**不会自动迁移**：需要沿用旧数据时手动复制到当前 `configDir` / `stateDir`。
+
 ## 开发
 
 ```bash
