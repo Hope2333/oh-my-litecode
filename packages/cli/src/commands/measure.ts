@@ -9,15 +9,15 @@ import {
   loadUsage,
   scanSkills,
   DEFAULT_BUDGET_TOKENS,
+  hostConfigDir,
 } from "@oml/core"
 import type { BudgetReport, Section, SystemPrompt } from "@oml/core"
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
-/** 读取 identity 段来源：~/.config/opencode/AGENTS.md，不存在则优雅降级为空段。 */
+/** 读取 identity 段来源：<configDir>/AGENTS.md，不存在则优雅降级为空段。 */
 async function readIdentity(): Promise<{ text: string; items: number }> {
-  const p = join(homedir(), ".config", "opencode", "AGENTS.md")
+  const p = join(hostConfigDir(), "AGENTS.md")
   try {
     const text = await readFile(p, "utf8")
     return { text, items: 1 }

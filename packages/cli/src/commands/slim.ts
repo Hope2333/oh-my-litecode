@@ -2,8 +2,8 @@
 // 消灭的矛盾：C4「~50 个 .bak 说明配置长期在打补丁而非收敛」。
 // 安全硬要求：默认 dry-run 只打印；必须显式 --apply 才删除，且删除前打印完整清单。
 import { readdir, stat, rm } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { hostConfigDir } from "@oml/core"
 
 /** 匹配三类备份/损坏文件。 */
 function isSlimTarget(name: string): boolean {
@@ -27,7 +27,7 @@ export async function runSlim(args: string[]): Promise<number> {
     }
   }
 
-  const dir = join(homedir(), ".config", "opencode")
+  const dir = hostConfigDir()
 
   // 列出目录下所有匹配文件（只看顶层，不递归），带大小
   let entries: string[]

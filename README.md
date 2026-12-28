@@ -47,7 +47,7 @@ export { default } from "file:///home/miao/Projects/OML/OC/omo/src/index.ts"
 
 ```bash
 bun install
-bun run check         # 7 道门：类型/单测/预算/宿主注入/插件面/结构/零增长
+bun run check         # 9 道门：类型/单测/预算/宿主注入/插件面/结构/纪律/路径/零增长
 bun run bench:host    # 宿主实际注入段体积（--real 用真实技能根）
 bun run omo measure   # 查看当前注入量
 bun run omo skills 落地页   # 按任务检索技能

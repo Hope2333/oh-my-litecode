@@ -5,7 +5,7 @@
 import { readFile, writeFile, mkdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, dirname } from "node:path"
-import { defaultSkillRoots, scanSkills, hasAcpPlugin, pickAcp } from "@oml/core"
+import { defaultSkillRoots, scanSkills, hasAcpPlugin, pickAcp, hostConfigDir, hostPaths, opencodeBinary } from "@oml/core"
 import { readStructure } from "./audit.ts"
 import { measureReport } from "./measure.ts"
 
@@ -43,7 +43,7 @@ async function exists(p: string): Promise<boolean> {
 
 /** 读 opencode.json 的插件列表（容忍注释缺失/损坏）。 */
 async function readPlugins(): Promise<{ path: string; plugins: string[]; exists: boolean }> {
-  const path = join(homedir(), ".config", "opencode", "opencode.json")
+  const path = join(hostConfigDir(), "opencode.json")
   try {
     const text = await readFile(path, "utf8")
     const raw: unknown = JSON.parse(text)
@@ -60,7 +60,7 @@ async function readPlugins(): Promise<{ path: string; plugins: string[]; exists:
 /** 宿主版本探测：doctor 用。二进制不在就按「未知」走保守路由，不报错。 */
 function detectOpenCodeVersion(): string | undefined {
   try {
-    const r = Bun.spawnSync(["opencode", "--version"], { stdout: "pipe", stderr: "pipe" })
+    const r = Bun.spawnSync([opencodeBinary(), "--version"], { stdout: "pipe", stderr: "pipe" })
     const out = new TextDecoder().decode(r.stdout).trim()
     return out === "" ? undefined : out
   } catch {
@@ -94,6 +94,7 @@ export async function runDoctor(args: string[]): Promise<number> {
   }
 
   const facts = {
+    paths: hostPaths(),
     oml: {
       promptTokens: report.totalTokens,
       limit: report.budget.limit,
@@ -117,6 +118,7 @@ export async function runDoctor(args: string[]): Promise<number> {
     return report.budget.status === "fail" ? 1 : 0
   }
 
+  console.log(`路径           config=${facts.paths.configDir} state=${facts.paths.stateDir}`)
   console.log(`OML 自身注入   ${mark(report.budget.status !== "fail")} ${report.totalTokens}/${report.budget.limit} tok`)
   for (const s of report.sections) {
     console.log(`  ${DIM}${s.id.padEnd(10)}${RESET} ${String(s.tokens).padStart(6)} tok  ${DIM}items=${s.items}${RESET}`)
@@ -168,9 +170,10 @@ export async function runInstall(args: string[]): Promise<number> {
   const dryRun = !args.includes("--apply")
   const root = join(import.meta.dir, "../../../..")
   const ocIndex = join(root, "OC/omo/src/index.ts")
-  const pluginPath = join(homedir(), ".config", "opencode", "plugin/omo.ts")
-  const configPath = join(homedir(), ".config", "opencode/opencode.json")
-  const omlPath = join(homedir(), ".config", "opencode/oml.json")
+  const configDir = hostConfigDir()
+  const pluginPath = join(configDir, "plugin/omo.ts")
+  const configPath = join(configDir, "opencode.json")
+  const omlPath = join(configDir, "oml.json")
 
   const steps: string[] = []
 

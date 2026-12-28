@@ -36,8 +36,10 @@ function omlGlobalLang() {
     if (!loader) return void 0;
     var fs = loader("node:fs");
     var os = loader("node:os");
-    if (!fs || !os) return void 0;
-    var dir = typeof process !== "undefined" && process.env && process.env.OPENCODE_CONFIG_DIR ? process.env.OPENCODE_CONFIG_DIR : os.homedir() + "/.config/opencode";
+    var path = loader("node:path");
+    if (!fs || !os || !path) return void 0;
+    var env = typeof process !== "undefined" && process.env ? process.env : {};
+    var dir = env.OPENCODE_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode");
     var cfg = JSON.parse(fs.readFileSync(dir + "/oml.json", "utf8"));
     var lang = cfg && typeof cfg.language === "string" ? cfg.language.trim().toLowerCase() : "";
     if (lang === "") return void 0;
@@ -74,7 +76,8 @@ function omlTaskIndex() {
     const fs = process.getBuiltinModule("node:fs");
     const os = process.getBuiltinModule("node:os");
     const path = process.getBuiltinModule("node:path");
-    const dir = process.env.OML_STATE_DIR || path.join(os.homedir(), ".local/state/oml");
+    const env = process.env || {};
+    const dir = env.OML_STATE_DIR || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "oml");
     const data = JSON.parse(fs.readFileSync(path.join(dir, "tasks.json"), "utf8"));
     const list = data && data.tasks ? Object.values(data.tasks) : (Array.isArray(data) ? data : []);
     const bySession = new Map(); const byId = new Map();

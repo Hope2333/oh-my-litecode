@@ -643,6 +643,48 @@ describe("omo_admin 新动作（goal 合并 / settings / upgrade）", () => {
   })
 })
 
+  test("XDG 隔离：配置从 XDG config 读、状态写到 XDG state，不碰默认目录", async () => {
+    const xdg = await mkdtemp(join(tmpdir(), "omo-xdg-"))
+    dirs.push(xdg)
+    const cfgHome = join(xdg, "cfg")
+    const stateHome = join(xdg, "state")
+    await mkdir(join(cfgHome, "opencode"), { recursive: true })
+    await writeFile(join(cfgHome, "opencode", "oml.json"), JSON.stringify({ language: "en" }), "utf8")
+    const saved = {
+      cfg: process.env["XDG_CONFIG_HOME"],
+      state: process.env["XDG_STATE_HOME"],
+      oc: process.env["OPENCODE_CONFIG_DIR"],
+      oml: process.env["OML_STATE_DIR"],
+    }
+    delete process.env["OPENCODE_CONFIG_DIR"]
+    delete process.env["OML_STATE_DIR"]
+    process.env["XDG_CONFIG_HOME"] = cfgHome
+    process.env["XDG_STATE_HOME"] = stateHome
+    try {
+      const hooks = await createHostCore({ directory: dir, client: fakeClient() }, { skillRoots: [skillsRoot] })
+      const admin = hooks["tool"]?.["omo_admin"] as unknown as {
+        execute: (args: unknown, ctx: unknown) => Promise<string | { output: string }>
+      }
+      const out = await admin.execute({ action: "settings" }, toolCtx())
+      const parsed = JSON.parse(typeof out === "string" ? out : out.output) as { path: string; config: string }
+      expect(parsed.path).toBe(join(cfgHome, "opencode", "oml.json"))
+      expect(parsed.config).toContain("\"language\"")
+      const set = await admin.execute({ action: "goal", op: "set", text: "xdg-check" }, toolCtx())
+      expect(typeof set === "string" ? set : set.output).toContain("目标已设为")
+      expect(await Bun.file(join(stateHome, "oml", "goal.json")).exists()).toBe(true)
+    } finally {
+      for (const [key, val] of [
+        ["XDG_CONFIG_HOME", saved.cfg],
+        ["XDG_STATE_HOME", saved.state],
+        ["OPENCODE_CONFIG_DIR", saved.oc],
+        ["OML_STATE_DIR", saved.oml],
+      ] as const) {
+        if (val === undefined) delete process.env[key]
+        else process.env[key] = val
+      }
+    }
+  })
+
 describe("滚动检查点", () => {
   test("每轮用户发言后落一次盘，不依赖模型自觉", async () => {
     const hooks = await createHostCore(

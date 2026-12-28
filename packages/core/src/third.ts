@@ -15,7 +15,7 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { statePath } from "./paths.ts"
+import { hostPackagesDir, opencodeBinary, statePath } from "./paths.ts"
 import { pickAcp, hasAcpPlugin, majorOf, type AcpHost } from "./acp.ts"
 
 /** 内置 3rd systems 注册表（引擎外的 TUI 内置件）。 */
@@ -169,12 +169,11 @@ export function needsUpgrade(entry: ThirdEntry | undefined): boolean {
 
 /** 装/升命令（宿主 CLI）。升级 = 重新安装同名插件取最新版。 */
 export function upgradeCommand(name: string): string[] {
-  return ["opencode", "plugin", name]
+  return [opencodeBinary(), "plugin", name]
 }
 
 // ---------------------------------------------------------------- 升级执行（IO 层）
 
-import { homedir } from "node:os"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -203,9 +202,9 @@ export interface ThirdUpgradeOptions {
   fetchLatest?: (npm: string) => Promise<string | undefined>
 }
 
-/** 宿主 OpenCode 的插件缓存：~/.cache/opencode/packages/<name>@<version>/package.json */
+/** 宿主 OpenCode 的插件缓存：<cacheDir>/packages/<name>@<version>/package.json */
 async function installedFromDisk(name: string): Promise<string | undefined> {
-  const base = join(homedir(), ".cache", "opencode", "packages")
+  const base = hostPackagesDir()
   let entries: string[]
   try {
     entries = await readdir(base)

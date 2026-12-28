@@ -10,8 +10,13 @@ import { runDoctor, runInstall } from "./commands/host.ts"
 import { runGoal, runHandoff, runSlop, runStop } from "./commands/session.ts"
 import { runShare } from "./commands/share.ts"
 import { runSettings, runUpgrade } from "./commands/third.ts"
+import { resolve } from "node:path"
 
 const HELP = `omo — OML 编排层命令行（度量 / 审计 / 瘦身 / 整风）
+
+全局选项:
+  --config-dir <目录>               指定宿主配置目录（等价 OPENCODE_CONFIG_DIR）
+  OML_OPENCODE_BIN=<二进制名>       指定宿主 CLI（如 opencode1；默认 opencode）
 
 用法:
   omo measure [--json] [--limit N]   度量空闲会话系统提示注入量
@@ -31,8 +36,31 @@ const HELP = `omo — OML 编排层命令行（度量 / 审计 / 瘦身 / 整风
   omo help                           显示本帮助
 `
 
+/** 消费全局 --config-dir：设置 OPENCODE_CONFIG_DIR，其余参数交给子命令。 */
+function applyGlobalArgs(argv: string[]): string[] {
+  const out: string[] = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === "--config-dir") {
+      const v = argv[i + 1]
+      if (v === undefined || v === "") throw new Error("--config-dir 需要一个目录参数")
+      process.env["OPENCODE_CONFIG_DIR"] = resolve(v)
+      i++
+      continue
+    }
+    if (a !== undefined && a.startsWith("--config-dir=")) {
+      const v = a.slice("--config-dir=".length)
+      if (v === "") throw new Error("--config-dir 需要一个目录参数")
+      process.env["OPENCODE_CONFIG_DIR"] = resolve(v)
+      continue
+    }
+    if (a !== undefined) out.push(a)
+  }
+  return out
+}
+
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2)
+  const argv = applyGlobalArgs(process.argv.slice(2))
   const cmd = argv[0]
   const rest = argv.slice(1)
 

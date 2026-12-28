@@ -8,6 +8,7 @@
 import { readFile, readdir } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { homedir } from "node:os"
+import { hostCacheDir, hostConfigDir } from "../paths.ts"
 import type { SkillMeta } from "../contract.ts"
 
 /** 递归查找的最大目录深度（root 本身为第 0 层） */
@@ -157,12 +158,12 @@ async function findSkillFiles(root: string): Promise<string[]> {
 }
 
 /** 本机默认的 4 个技能根目录（按优先级） */
-export function defaultSkillRoots(): string[] {
+export function defaultSkillRoots(env: Record<string, string | undefined> = process.env): string[] {
   const home = homedir()
   return [
     join(home, ".agents", "skills"),
     join(home, ".claude", "skills"),
-    join(home, ".config", "opencode", "skills"),
-    join(home, ".cache", "opencode", "skills"),
+    join(hostConfigDir(env), "skills"),
+    join(hostCacheDir(env), "skills"),
   ]
 }

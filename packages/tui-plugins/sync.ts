@@ -7,7 +7,7 @@
  *   bun packages/tui-plugins/sync.ts --revert   从 .oml-orig 还原上游
  *
  * 安全约束：
- *   - 只写 ~/.cache/opencode/packages/<name>/node_modules/<name>/dist/tui.js 一个文件。
+ *   - 只写 <cacheDir>/packages/<name>/node_modules/<name>/dist/tui.js 一个文件（cacheDir 由宿主环境解析）。
  *   - 写前先备份上游到 tui.js.oml-orig（若不存在），备份存在则不覆盖（保留最初上游）。
  *   - verify 失败拒写（补丁锚点漂移时宁可不写）。
  *   - 幂等：已是 OML fork 时跳过（除非 --force）。
@@ -16,6 +16,7 @@
 import { readFile, writeFile, access, copyFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { homedir } from "node:os"
+import { hostPackagesDir } from "../core/src/paths.ts"
 import { patchMagazine, patchVisualCache, verifyPatch, PATCH_META } from "./patch.ts"
 
 type Kind = "magazine" | "visual-cache"
@@ -34,7 +35,7 @@ const force = args.has("--force")
  */
 const pluginDirs = async (kind: Kind): Promise<string[]> => {
   const npm = PATCH_META[kind].npm
-  const root = join(homedir(), ".cache", "opencode", "packages")
+  const root = hostPackagesDir()
   const out: string[] = []
   let entries: string[] = []
   try {

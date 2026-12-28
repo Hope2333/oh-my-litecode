@@ -1,6 +1,5 @@
 // omo skills / tasks / config —— 只读检视命令。不写盘、不改配置。
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   defaultSkillRoots,
@@ -12,6 +11,7 @@ import {
   selectSkills,
   type SkillUsageMap,
   type TaskRecord,
+  hostConfigDir,
 } from "@oml/core"
 
 function pad(s: string, n: number): string {
@@ -59,7 +59,7 @@ export async function runTasks(argv: string[]): Promise<number> {
 
 export async function runConfig(argv: string[]): Promise<number> {
   const cwd = argv.find((a) => !a.startsWith("-")) ?? process.cwd()
-  const candidates = [join(cwd, "oml.json"), join(homedir(), ".config/opencode/oml.json")]
+  const candidates = [join(cwd, "oml.json"), join(hostConfigDir(), "oml.json")]
   for (const p of candidates) {
     try {
       const text = await readFile(p, "utf8")

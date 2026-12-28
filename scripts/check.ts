@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * 七道门。任一「判定失败」即 exit 1；标 INFO 的只是信息，不参与判定。
+ * 九道门。任一「判定失败」即 exit 1；标 INFO 的只是信息，不参与判定。
  *
  * 公理 A9：实践是检验真理的唯一标准 —— 没有实测的门禁等于没有门禁。
  * 公理 A10：零增长 —— 新增必须伴随等量删除或书面豁免。
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { hostCacheDir, hostConfigDir } from "../packages/core/src/paths.ts"
 
 const ROOT = join(import.meta.dir, "..")
 const results: Array<{ gate: string; ok: boolean; detail: string }> = []
@@ -187,7 +187,7 @@ async function gateStructure(): Promise<void> {
   if (own.actions > limits.actions) over.push(`网关 action ${own.actions} > ${limits.actions}`)
 
   // 信息项：宿主遗留（不是 OML 的足迹，改造前如实展示，但不参与判定）
-  const ocConfig = join(homedir(), ".config/opencode/opencode.json")
+  const ocConfig = join(hostConfigDir(), "opencode.json")
   if (existsSync(ocConfig)) {
     try {
       const cfg = JSON.parse(readFileSync(ocConfig, "utf8")) as {
@@ -204,7 +204,7 @@ async function gateStructure(): Promise<void> {
     }
   }
   const legacyHooks = countDirs(
-    join(homedir(), ".cache/opencode/packages/oh-my-openagent@5.1.43/node_modules/oh-my-openagent/dist/hooks"),
+    join(hostCacheDir(), "packages/oh-my-openagent@5.1.43/node_modules/oh-my-openagent/dist/hooks"),
   )
   info(`旧 OMO 遗留 hooks 目录=${legacyHooks}（不参与判定）`)
 
@@ -252,6 +252,73 @@ function gateDiscipline(): void {
   record("discipline", missing.length === 0,
     missing.length === 0 ? "主动检查点+压缩钩子+上下文权威铁律源码哨兵齐全"
       : `纪律哨兵缺失：${missing.join("；")}`)
+}
+
+// ---------------------------------------------------------------- 4c. 路径解析闸
+/**
+ * 宿主路径必须统一走 packages/core/src/paths.ts：
+ * 自拼 ~/.config/opencode 在 OpenCode v1/v2 隔离部署里会写回默认目录，污染另一个宿主。
+ * 只查代码行（跳注释），解析器自身与显式带 XDG/覆盖环境变量的回退表达式放行。
+ */
+function gatePaths(): void {
+  const roots = ["packages", "OC", "OC2", "scripts", "bench"]
+  const files = roots.flatMap((r) => walkSources(join(ROOT, r)))
+  const patterns: RegExp[] = [
+    /(?:homedir\(\)|(?:^|[^A-Za-z0-9_])home)[^\n]*["']\.(?:config|cache)["'][^\n]*["'](?:opencode|oml|omo)["']/,
+    /(?:homedir\(\)|(?:^|[^A-Za-z0-9_])home)[^\n]*["']\.local["'][^\n]*["'](?:state|share)["'][^\n]*["'](?:oml|omo|opencode)["']/,
+    /["'`]\/\.(?:\.?config|cache)\/opencode/,
+    /["'`]\/\.local\/state\/(?:oml|omo)/,
+    /["'`]\.config\/opencode/,
+    /["'`]\.cache\/opencode/,
+    /["'`]\.local\/state\/(?:oml|omo)/,
+  ]
+  const allowTokens = [
+    "OPENCODE_CONFIG_DIR",
+    "OML_STATE_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+  ]
+  const allowedFile = "packages/core/src/paths.ts"
+  const hits: string[] = []
+  for (const file of files) {
+    const rel = file.slice(ROOT.length + 1)
+    if (rel === allowedFile) continue
+    const lines = readFileSync(file, "utf8").split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      const raw = lines[i] ?? ""
+      const trimmed = raw.trim()
+      if (trimmed === "" || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue
+      const code = raw.split("//")[0] ?? ""
+      if (patterns.some((p) => p.test(code))) {
+        if (allowTokens.some((t) => code.includes(t))) continue
+        hits.push(`${rel}:${i + 1} ${trimmed.slice(0, 100)}`)
+      }
+    }
+  }
+  record(
+    "paths",
+    hits.length === 0,
+    hits.length === 0
+      ? "宿主路径统一走 paths.ts（无硬编码 ~/.config/opencode 等）"
+      : `发现宿主路径硬编码：${hits.slice(0, 5).join("；")}${hits.length > 5 ? `（共 ${hits.length} 处）` : ""}`,
+  )
+}
+
+function walkSources(dir: string, out: string[] = []): string[] {
+  let entries: import("node:fs").Dirent[] = []
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return out
+  }
+  for (const e of entries) {
+    if (e.name === "node_modules" || e.name === ".git" || e.name === "dist" || e.name === "bundle") continue
+    const full = join(dir, e.name)
+    if (e.isDirectory()) walkSources(full, out)
+    else if (/\.(?:ts|tsx|js|mjs|cjs)$/.test(e.name) && !/\.test\./.test(e.name)) out.push(full)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- 5. 零增长
@@ -305,6 +372,7 @@ await gateHost()
 await gateSurface()
 await gateStructure()
 await gateDiscipline()
+await gatePaths()
 await gateZeroGrowth()
 
 const failed = results.filter((r) => !r.ok)

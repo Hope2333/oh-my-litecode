@@ -4,13 +4,14 @@
 // 的查/升一条命令。
 import { readFile } from "node:fs/promises"
 import { spawn, spawnSync } from "node:child_process"
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import {
   parseConfigText,
   resolveConfig,
   runThirdUpgrade,
   CONFIG_FILENAME,
+  hostConfigDir,
+  opencodeBinary,
   type OmlConfig,
 } from "@oml/core"
 
@@ -19,13 +20,12 @@ const YELLOW = "\x1b[33m"
 const DIM = "\x1b[2m"
 const RESET = "\x1b[0m"
 
-const CONFIG_PATHS = [
-  join(process.cwd(), CONFIG_FILENAME),
-  join(homedir(), ".config", "opencode", CONFIG_FILENAME),
-]
+function configCandidates(): string[] {
+  return [join(process.cwd(), CONFIG_FILENAME), join(hostConfigDir(), CONFIG_FILENAME)]
+}
 
 async function findConfigFile(): Promise<{ path: string; text: string } | undefined> {
-  for (const p of CONFIG_PATHS) {
+  for (const p of configCandidates()) {
     try {
       return { path: p, text: await readFile(p, "utf8") }
     } catch {
@@ -37,7 +37,7 @@ async function findConfigFile(): Promise<{ path: string; text: string } | undefi
 
 function hostLabel(): string {
   try {
-    const r = spawnSync("opencode", ["--version"])
+    const r = spawnSync(opencodeBinary(), ["--version"])
     const out = new TextDecoder().decode(r.stdout ?? Buffer.from("")).trim()
     return out === "" ? "opencode（版本未知）" : `opencode ${out}`
   } catch {
@@ -86,7 +86,7 @@ export async function runSettings(args: string[]): Promise<number> {
   }
 
   console.log(`${GREEN}OML settings${RESET} ${DIM}（Neko Agent settings for sisyphus @ ${hostLabel()}）${RESET}`)
-  console.log(`配置源：${found?.path ?? "(未找到 oml.json —— 全部走内置默认；新建项目可在 .opencode/oml.json 或 ~/.config/opencode/oml.json 设)"}`)
+  console.log(`配置源：${found?.path ?? "(未找到 oml.json —— 全部走内置默认；新建项目可在项目 oml.json 或宿主配置目录（OPENCODE_CONFIG_DIR 解析）的 oml.json 设)"}`)
   if (parsed.warnings.length > 0) {
     console.log(`${YELLOW}警告：${RESET}`)
     for (const w of parsed.warnings) console.log(`  - ${w}`)
@@ -106,7 +106,7 @@ function rawOf(text: string): Record<string, unknown> {
 
 async function hostPlugins(): Promise<string[]> {
   try {
-    const text = await readFile(join(homedir(), ".config", "opencode", "opencode.json"), "utf8")
+    const text = await readFile(join(hostConfigDir(), "opencode.json"), "utf8")
     const raw = JSON.parse(text) as { plugin?: unknown }
     const list = Array.isArray(raw.plugin) ? raw.plugin : []
     return list.filter((x): x is string => typeof x === "string")
@@ -143,5 +143,5 @@ export async function runUpgrade(args: string[]): Promise<number> {
 
 /** 让 main.ts 复用；也供测试直接引。 */
 export function settingsPaths(): string[] {
-  return CONFIG_PATHS.map((p) => resolve(p))
+  return configCandidates().map((p) => resolve(p))
 }

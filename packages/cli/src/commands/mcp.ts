@@ -8,9 +8,9 @@
 
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { homedir } from "node:os"
 import {
   applyMcpToHost,
+  hostConfigDir,
   loadMcpCatalog,
   mcpCatalogPath,
   renderMcpCatalog,
@@ -20,10 +20,12 @@ import {
   type McpDef,
 } from "@oml/core"
 
-const HOST_CONFIG = join(homedir(), ".config/opencode/opencode.json")
+function hostConfigFile(): string {
+  return join(hostConfigDir(), "opencode.json")
+}
 
 async function readHost(): Promise<{ text: string; raw: Record<string, unknown>; defs: Record<string, McpDef> }> {
-  const text = await readFile(HOST_CONFIG, "utf8")
+  const text = await readFile(hostConfigFile(), "utf8")
   const raw = JSON.parse(text) as Record<string, unknown>
   const defs: Record<string, McpDef> = {}
   const mcp = raw["mcp"]
@@ -83,9 +85,9 @@ export async function runMcp(argv: readonly string[]): Promise<number> {
     const applied = applyMcpToHost(raw, next)
     if (applied.changed.length > 0) {
       const stamp = new Date().toISOString().replace(/[:.]/g, "-")
-      await writeFile(`${HOST_CONFIG}.bak-mcp-${stamp}`, text, "utf8")
-      await writeFile(HOST_CONFIG, `${JSON.stringify(applied.config, null, 2)}\n`, "utf8")
-      console.log(`已${sub === "enable" ? "启用" : "禁用"} [${id}]；回写 ${applied.changed.join(", ")}（备份 ${HOST_CONFIG}.bak-mcp-${stamp}）`)
+      await writeFile(`${hostConfigFile()}.bak-mcp-${stamp}`, text, "utf8")
+      await writeFile(hostConfigFile(), `${JSON.stringify(applied.config, null, 2)}\n`, "utf8")
+      console.log(`已${sub === "enable" ? "启用" : "禁用"} [${id}]；回写 ${applied.changed.join(", ")}（备份 ${hostConfigFile()}.bak-mcp-${stamp}）`)
     } else {
       console.log(`[${id}] 宿主配置已是目标状态，未改动`)
     }

@@ -35,7 +35,8 @@ import {
   type CompressStore,
   autoCheckDue,
   loadThirdLedger,
-  runThirdUpgrade} from "@oml/core"
+  runThirdUpgrade,
+  hostConfigDir} from "@oml/core"
 import {
   buildSystemPrompt,
   COMPACTION_RULES,
@@ -78,7 +79,6 @@ import { builtinMcpDefs } from "@oml/core/mcp/builtins.ts"
 import { context7Hint } from "@oml/core/mcp/context7-hint.ts"
 import { hasPlanDraftHeading, isPlanAgent, planDraftHint, planExitGate } from "@oml/core/prompt/plan-draft.ts"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { sdkTaskClient, type TaskClient } from "./client.ts"
 import { buildTools, latestText, type HostState } from "./tools.ts"
@@ -145,7 +145,7 @@ async function readConfigFile(path: string): Promise<string | undefined> {
  */
 async function loadConfig(directory: string): Promise<{ config: OmlConfig; source: string; text?: string }> {
   const omo = await loadOmoCompat()
-  for (const p of [join(directory, "oml.json"), join(homedir(), ".config/opencode/oml.json")]) {
+  for (const p of [join(directory, "oml.json"), join(hostConfigDir(), "oml.json")]) {
     const text = await readConfigFile(p)
     if (text === undefined) continue
     const parsed = parseConfigText(text)
@@ -158,7 +158,7 @@ async function loadConfig(directory: string): Promise<{ config: OmlConfig; sourc
 /** 读宿主 opencode.json 的插件列表（3rd systems 升级判定 missing 用；读不到给空）。 */
 async function hostPluginList(): Promise<string[]> {
   try {
-    const text = await readFile(join(homedir(), ".config/opencode/opencode.json"), "utf8")
+    const text = await readFile(join(hostConfigDir(), "opencode.json"), "utf8")
     const raw = JSON.parse(text) as { plugin?: unknown }
     const list = Array.isArray(raw.plugin) ? raw.plugin : []
     return list.filter((x): x is string => typeof x === "string")
@@ -170,7 +170,7 @@ async function hostPluginList(): Promise<string[]> {
 /** 读宿主 opencode.json 的 mcp 段（读不到给空，不猜）。 */
 async function readHostMcpDefs(): Promise<Record<string, McpDef>> {
   try {
-    const text = await readFile(join(homedir(), ".config/opencode/opencode.json"), "utf8")
+    const text = await readFile(join(hostConfigDir(), "opencode.json"), "utf8")
     const raw = JSON.parse(text) as { mcp?: unknown }
     if (typeof raw.mcp !== "object" || raw.mcp === null) return {}
     const out: Record<string, McpDef> = {}
@@ -234,7 +234,7 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     {
       name: "customize-opencode",
       description:
-        "编辑 opencode 自身配置时使用：opencode.json、.opencode/、~/.config/opencode/、agent/plugin/MCP/权限",
+        "编辑 opencode 自身配置时使用：opencode.json、.opencode/、宿主配置目录（OPENCODE_CONFIG_DIR/XDG_CONFIG_HOME 解析）、agent/plugin/MCP/权限",
       root: "<built-in>",
       file: "<built-in>",
     },
@@ -435,7 +435,7 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
     return { ...builtinMcpDefs(), ...(options.mcpDefs ?? (await readHostMcpDefs())) }
   },
   async writeHostMcp(catalog) {
-    const path = options.hostConfigPath ?? join(homedir(), ".config/opencode/opencode.json")
+    const path = options.hostConfigPath ?? join(hostConfigDir(), "opencode.json")
     const text = await readFile(path, "utf8")
     const raw = JSON.parse(text) as Record<string, unknown>
     const { config: nextConfig, changed } = applyMcpToHost(raw, catalog)

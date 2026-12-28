@@ -7,9 +7,10 @@ import {
   loadUsage,
   scanSkills,
   HOOK_BUDGET,
+  hostConfigDir,
+  hostCacheDir,
 } from "@oml/core"
 import { readdir, readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 
 /** BUDGET.md 的结构上限（A8）。MCP / 插件上限取自 BUDGET.md 表格。 */
@@ -32,11 +33,8 @@ export interface StructureSnapshot {
 
 /** 读取结构计数：hook 目录数 + opencode.json 的 mcp/plugin 数。任何缺失都优雅降级。 */
 export async function readStructure(): Promise<StructureSnapshot> {
-  const home = homedir()
   const hooksDir = join(
-    home,
-    ".cache",
-    "opencode",
+    hostCacheDir(),
     "packages",
     "oh-my-openagent@5.1.43",
     "node_modules",
@@ -44,7 +42,7 @@ export async function readStructure(): Promise<StructureSnapshot> {
     "dist",
     "hooks",
   )
-  const configPath = join(home, ".config", "opencode", "opencode.json")
+  const configPath = join(hostConfigDir(), "opencode.json")
 
   let hooks = 0
   let hooksDirExists = false

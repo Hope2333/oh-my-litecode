@@ -8,14 +8,18 @@
  */
 
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { AGENT_IDS, CATEGORY_IDS, type OmlConfig } from "../config/index.ts"
+import { hostConfigDir, type EnvMap } from "../paths.ts"
 
-export const OMO_CONFIG_PATHS: readonly string[] = [
-  join(homedir(), ".config", "opencode", "oh-my-openagent.json"),
-  join(homedir(), ".config", "opencode", "oh-my-opencode.jsonc"),
-]
+/** 当前宿主配置目录下的 OMO 兼容文件（按优先级）。 */
+export function omoCompatPaths(env: EnvMap = process.env): string[] {
+  const dir = hostConfigDir(env)
+  return [join(dir, "oh-my-openagent.json"), join(dir, "oh-my-opencode.jsonc")]
+}
+
+/** 兼容旧代码的默认值（env 未设置时等于历史默认路径）。 */
+export const OMO_CONFIG_PATHS: readonly string[] = omoCompatPaths()
 
 /** OMO 里存在、OML 也有对应能力的顶层键。 */
 const MAPPED_KEYS = new Set(["agents", "categories", "disabled_hooks", "disabled_mcps", "skills"])
@@ -142,7 +146,7 @@ export function mapOmoConfig(raw: unknown): OmoCompatResult {
 }
 
 /** 读盘 + 翻译。找不到文件时不报错（这是常态）。 */
-export async function loadOmoCompat(paths: readonly string[] = OMO_CONFIG_PATHS): Promise<OmoCompatResult> {
+export async function loadOmoCompat(paths: readonly string[] = omoCompatPaths()): Promise<OmoCompatResult> {
   for (const path of paths) {
     let text: string
     try {
