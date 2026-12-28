@@ -34,6 +34,7 @@ import {
   renderAllBlocks,
   type CompressStore,
   autoCheckDue,
+  forkPatchDrifted,
   loadThirdLedger,
   runThirdUpgrade,
   hostConfigDir} from "@oml/core"
@@ -630,7 +631,8 @@ export async function createHostCore(input: HostInput, options: OmoHostOptions =
         // 24h 节流、fire-and-forget——失败只告警，绝不伤会话。
         void (async () => {
           const ledger = await loadThirdLedger()
-          if (!autoCheckDue(ledger, Date.now())) return
+          const drifted = await forkPatchDrifted()
+          if (!drifted && !autoCheckDue(ledger, Date.now())) return
           const res = await runThirdUpgrade({ config, host: { name: "opencode" } })
           for (const r of res.results) {
             if (r.acted) console.warn(`[omo] 3rd systems ${r.system}：${r.note}`)

@@ -93,16 +93,17 @@ async function processTarget(kind: Kind, target: string): Promise<void> {
   const targetSrc = targetExists ? await readFile(target, "utf8") : ""
   const appliedMarker = kind === "magazine" ? "oml_subagent_magazine" : "oml_cache_panel"
   const alreadyApplied = targetSrc.includes(appliedMarker)
+  const same = targetSrc === src
 
   if (checkOnly) {
     console.log(
-      `[${kind}] --check | 变更计数=${JSON.stringify(changes)} | 目标存在=${targetExists} | 已应用=${alreadyApplied} | 校验=${verify.ok ? "OK" : "FAIL"}`,
+      `[${kind}] --check | 变更计数=${JSON.stringify(changes)} | 目标存在=${targetExists} | 已应用=${alreadyApplied} | 一致=${same} | 校验=${verify.ok ? "OK" : "FAIL"}`,
     )
     return
   }
 
-  if (alreadyApplied && !force) {
-    console.log(`[${kind}] 已是 OML fork，跳过（--force 强制重写）`)
+  if (same && !force) {
+    console.log(`[${kind}] 已是最新 OML fork，跳过`)
     return
   }
 
@@ -112,7 +113,8 @@ async function processTarget(kind: Kind, target: string): Promise<void> {
   }
 
   await writeFile(target, src, "utf8")
-  console.log(`[${kind}] 已写入 OML fork → ${target}（${src.length} bytes）`)
+  const state = alreadyApplied ? "已更新 OML fork（漂移重放）" : "已写入 OML fork"
+  console.log(`[${kind}] ${state} → ${target}（${src.length} bytes）`)
 }
 
 async function main(): Promise<void> {

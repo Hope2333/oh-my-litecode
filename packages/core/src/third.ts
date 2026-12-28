@@ -12,8 +12,8 @@
  * 无单一事实源。这里就是那个源：注册表（该装谁）+ 台账（现在什么状态）。
  */
 
-import { readFile, writeFile, mkdir } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { readFile, writeFile, mkdir, readdir } from "node:fs/promises"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { hostPackagesDir, opencodeBinary, statePath } from "./paths.ts"
 import { pickAcp, hasAcpPlugin, majorOf, type AcpHost } from "./acp.ts"
@@ -46,6 +46,39 @@ export function forkSyncCommand(): string[] {
 /** 该系统是否由 OML fork 管理。 */
 export function isForkManaged(name: string): boolean {
   return THIRD_SYSTEMS.find((t) => t.name === name)?.fork === true
+}
+
+function forkMarker(name: string): string {
+  return name === "opencode-subagent-magazine" ? "oml_subagent_magazine" : "oml_cache_panel"
+}
+
+/**
+ * TUI 插件升级后 live tui.js 可能换回上游文件（OML 补丁丢失）。
+ * 扫已安装副本：任一 fork 插件的 tui.js 缺 OML marker → 需要立即重放补丁，
+ * 不等 24h 的 third 自动升级节流。没有已安装副本时不误报（返回 false）。
+ */
+export async function forkPatchDrifted(env: Record<string, string | undefined> = process.env): Promise<boolean> {
+  const base = hostPackagesDir(env)
+  let entries: string[]
+  try {
+    entries = await readdir(base)
+  } catch {
+    return false
+  }
+  for (const system of THIRD_SYSTEMS.filter((t) => t.fork === true)) {
+    const npm = system.npm ?? system.name
+    const marker = forkMarker(system.name)
+    for (const dir of entries.filter((e) => e === npm || e.startsWith(`${npm}@`))) {
+      const target = join(base, dir, "node_modules", npm, "dist", "tui.js")
+      try {
+        const text = await readFile(target, "utf8")
+        if (!text.includes(marker)) return true
+      } catch {
+        // 未装该副本/半残目录：不因此触发
+      }
+    }
+  }
+  return false
 }
 
 /** 自动升级默认开（用户决策）。 */
@@ -174,8 +207,6 @@ export function upgradeCommand(name: string): string[] {
 
 // ---------------------------------------------------------------- 升级执行（IO 层）
 
-import { readdir } from "node:fs/promises"
-import { join } from "node:path"
 
 export interface ThirdUpgradeResult {
   system: string

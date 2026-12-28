@@ -30,7 +30,7 @@
 
 | 内核纯模块（无副作用） | 不设上限 | 新增 `prompt/plan-draft.ts`（+`plan-draft.test.ts`）；`host.ts` 接线 `chat.message` / `event` / `system.transform` / `tool.execute.before` | 2026-12-13 记账：计划草稿阶段强制——草稿标题 `## 草稿（Draft）` 检测 + plan/prometheus 提示 + `plan_exit` 门禁；hook 7→8（上限 8 内）；零新 tool / action / 依赖 | 
 
-| 宿主路径解析（兼容层） | 不设上限 | 新增 `paths.test.ts`；`paths.ts` 扩 `hostConfigDir/hostDataDir/hostCacheDir/hostPackagesDir/hostPaths/opencodeBinary`，`stateDir` 支持 XDG_STATE_HOME | 2026-12-14 记账：OpenCode v1/v2 XDG 隔离部署——统一走 `paths.ts`（OPENCODE_CONFIG_DIR/XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME/XDG_STATE_HOME/OML_STATE_DIR），CLI 加全局 `--config-dir`，新增第 9 道 check 门 `paths` 防硬编码回流。零新 tool/action/hook/依赖 |
+| 宿主路径解析（兼容层） | 不设上限 | 新增 `paths.test.ts`；`paths.ts` 扩 `hostConfigDir/hostDataDir/hostCacheDir/hostPackagesDir/hostPaths/opencodeBinary`，`stateDir` 支持 XDG_STATE_HOME | 2026-12-14 记账：OpenCode v1/v2 XDG 隔离部署——统一走 `paths.ts`（OPENCODE_CONFIG_DIR/XDG_CONFIG_HOME/XDG_DATA_HOME/XDG_CACHE_HOME/XDG_STATE_HOME/OML_STATE_DIR），CLI 加全局 `--config-dir`，新增第 9 道 check 门 `paths` 防硬编码回流；补 TUI fork 漂移自动重放（session.start 检测缺 marker 立即 sync，sync 内容不一致即重写）。零新 tool/action/hook/依赖 |
 
 ## 当前实测（2026-11-13）
 

@@ -1,4 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import {
   runThirdUpgrade,
   THIRD_SYSTEMS,
@@ -11,6 +14,7 @@ import {
   planThirds,
   upgradeCommand,
   forkSyncCommand,
+  forkPatchDrifted,
   isForkManaged,
   type ThirdEntry,
 } from "./third.ts"
@@ -148,5 +152,31 @@ describe("runThirdUpgrade（DI 注入，不发网络不 spawn）", () => {
     const entry = { installed: "1.0.0", latest: "2.0.0", checkedAt: 0 }
     expect(needsUpgrade(entry)).toBe(true)
     expect(needsUpgrade({ installed: "latest", latest: "9.9.9", checkedAt: 0 })).toBe(false)
+  })
+})
+
+describe("forkPatchDrifted", () => {
+  test("live tui.js 缺 OML marker → 需要立即重放；都有 marker → 不触发", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oml-drift-"))
+    try {
+      const cache = join(root, "cache")
+      const pkg = join(cache, "opencode", "packages")
+      const targets = [
+        { dir: "opencode-subagent-magazine", marker: "oml_subagent_magazine" },
+        { dir: "opencode-visual-cache", marker: "oml_cache_panel" },
+      ]
+      for (const t of targets) {
+        const dir = join(pkg, t.dir, "node_modules", t.dir, "dist")
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, "tui.js"), `// ${t.marker}\n`, "utf8")
+      }
+      const env = { XDG_CACHE_HOME: cache }
+      expect(await forkPatchDrifted(env)).toBe(false)
+
+      writeFileSync(join(pkg, "opencode-subagent-magazine", "node_modules", "opencode-subagent-magazine", "dist", "tui.js"), "// upstream tui.js\n", "utf8")
+      expect(await forkPatchDrifted(env)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

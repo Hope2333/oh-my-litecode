@@ -83,6 +83,7 @@ export async function runDoctor(args: string[]): Promise<number> {
     for (const f of [
       join(homedir(), ".zshrc"),
       join(homedir(), ".config/systemd/user/opencode-serve.service.d/oml.conf"),
+      join(homedir(), ".config/systemd/user/opencode1-serve.service.d/oml.conf"),
     ]) {
       try {
         if ((await readFile(f, "utf8")).includes("OPENCODE_DISABLE_EXTERNAL_SKILLS=1")) externalSkillsOff = true
