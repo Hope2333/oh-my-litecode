@@ -22,6 +22,11 @@ describe("buildSystemPrompt", () => {
     // 纪律层命名化：轻档也带 KISS/YAGNI + 完成度检查自查问句
     expect(out.prompt).toContain("KISS/YAGNI")
     expect(out.prompt).toContain("完成度检查")
+    // 执行效率：并行独立工具调用 + 一次给足当轮输出，不再写「不并行铺开」
+    expect(out.prompt).toContain("## 执行效率（减少往返）")
+    expect(out.prompt).toContain("同一轮并行发出所有互不依赖的工具调用")
+    expect(out.prompt).toContain("一次输出完整结果")
+    expect(out.prompt).not.toContain("不并行铺开")
     expect(out.agent.id).toBe("sisyphus")
   })
 

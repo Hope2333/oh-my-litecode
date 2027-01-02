@@ -13,10 +13,11 @@ import {
   demoted,
 } from "./usage.ts"
 import { SKILL_DEMOTE_AFTER_MISSES, SKILL_MIN_HIT_RATE, type SkillUsageMap } from "../contract.ts"
+import { statePath } from "../paths.ts"
 
 describe("usagePath", () => {
-  test("路径为 <stateDir>/skill-usage.json（默认 ~/.local/state/oml）", () => {
-    expect(usagePath()).toMatch(/\.local[/\\]state[/\\]oml[/\\]skill-usage\.json$/)
+  test("路径为 <stateDir>/skill-usage.json", () => {
+    expect(usagePath()).toBe(statePath("skill-usage.json"))
   })
 })
 

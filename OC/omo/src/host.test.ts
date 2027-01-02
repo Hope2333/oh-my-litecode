@@ -20,7 +20,7 @@ type FakeClient = TaskClient & {
   notified: Array<{ sessionId: string; text: string; noReply?: boolean }>
 }
 
-function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) => number; abortable?: (input: { text: string }) => boolean } = {}): FakeClient {
+function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) => number; abortable?: (input: { text: string }) => boolean; replyText?: (input: { text: string; sessionId: string }) => string } = {}): FakeClient {
   const created: string[] = []
   const createdMeta: Array<{ parentID?: string; title: string }> = []
   const renamed: Array<{ sessionId: string; title: string }> = []
@@ -61,7 +61,7 @@ function fakeClient(opts: { hang?: boolean; delayMs?: (input: { text: string }) 
         if (opts.delayMs !== undefined) await Bun.sleep(opts.delayMs({ text: input.text }))
         if (opts.hang === true) return new Promise<never>(() => {})
       }
-      return { text: "子会话完成" }
+      return { text: opts.replyText?.({ text: input.text, sessionId: input.sessionId }) ?? "子会话完成" }
     },
     async abortSession({ sessionId }) {
       aborted.push(sessionId)
@@ -995,6 +995,24 @@ describe("任务续接", () => {
     expect(team).toBeDefined()
     expect(team?.status).toBe("done")
     expect(team?.members?.length).toBe(2)
+  })
+
+  test("team 汇总不截断成员输出（减少往返）", async () => {
+    const long = "长结果".repeat(500) // 1500 字，超过旧的 1200 截断线
+    const client = fakeClient({ replyText: (input) => (input.text.includes("长输出") ? long : "短结果") })
+    const hooks = await createHostCore({ directory: dir, client }, { skillRoots: [skillsRoot], stateDir })
+    const task = hooks.tool!["omo_task"]!
+    const out = await task.execute(
+      {
+        action: "team",
+        task: "派发一个长输出测试任务",
+        mode: "pipeline",
+        members: [{ role: "impl", task: "长输出测试任务" }],
+      },
+      toolCtx(),
+    )
+    const text = typeof out === "string" ? out : out.output
+    expect(text).toContain(long)
   })
 
   test("团队模板：team=<名字> 从配置取成员、模式与工具约束", async () => {

@@ -12,9 +12,9 @@ import type { SkillMeta, SkillUsageMap, SystemPrompt } from "../contract.ts"
 import { DEFAULT_BUDGET_TOKENS } from "../contract.ts"
 import { buildCapabilityManifest } from "../capabilities/manifest.ts"
 import { CONTEXT_RULES } from "../context/module.ts"
-import { LIGHT_RULES, WORK_RULES, TOOL_POLICY } from "./rules.ts"
+import { EXECUTION_RULES, LIGHT_RULES, WORK_RULES, TOOL_POLICY } from "./rules.ts"
 import { worldviewBlock } from "./worldview.ts"
-export { LIGHT_RULES, WORK_RULES } from "./rules.ts"
+export { EXECUTION_RULES, LIGHT_RULES, WORK_RULES } from "./rules.ts"
 import { assemble } from "../budget/assemble.ts"
 import type { AssembleResult } from "../budget/assemble.ts"
 import type { AgentId, OmlConfig } from "../config/index.ts"
@@ -70,7 +70,7 @@ export function buildSystemPrompt(input: BuildInput = {}): BuildOutcome {
   })
 
   const rules = (input.config?.constraints ?? "light") === "light" ? LIGHT_RULES : WORK_RULES
-  const identityParts = [agent.prompt, rules]
+  const identityParts = [agent.prompt, rules, EXECUTION_RULES]
   const worldview = worldviewBlock(input.config?.worldview ?? "light")
   if (worldview !== "") identityParts.push(worldview)
   identityParts.push(CONTEXT_RULES)

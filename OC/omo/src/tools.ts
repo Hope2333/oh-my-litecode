@@ -804,7 +804,7 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
 
   const omoTask = tool({
     description:
-      "任务与团队网关。action=run 派一个子任务（可 background）；team 派一组并行/串行成员并汇总；status 查账本；cancel 中止；resume 用 taskId 续接同一子会话。",
+      "任务与团队网关。action=run 派一个子任务（可 background）；team 派一组并行/串行成员并汇总（多个互不依赖的成员一次 team 调用减少往返）；status 查账本；cancel 中止；resume 用 taskId 续接同一子会话。",
     args: {
       action: tool.schema.enum(TASK_ACTIONS),
       task: tool.schema.string().optional().describe("run/resume 的任务描述；team 时作为总目标"),
@@ -993,9 +993,9 @@ export function buildTools(state: HostState): Record<string, ReturnType<typeof t
         const summary = results
           .map((r) => {
             const head = `### ${r.role} ${r.ok ? "✓" : "✗"}`
-            const body = r.text.length > 1200 ? `${r.text.slice(0, 1200)}…` : r.text
+            // 完整返回成员输出：截断会逼出额外一轮追问，与「减少往返/增大当轮输出」相悖。
             const line = r.status === undefined ? "" : `\n${formatStatusLine(r.status)}`
-            return `${head}\n${body}${line}`
+            return `${head}\n${r.text}${line}`
           })
           .join("\n\n")
         const done = transition(state.store, teamId, results.every((r) => r.ok) ? "done" : "failed", {

@@ -17,6 +17,7 @@ import {
   type ChannelBoard,
   type PostInput,
 } from "./board.ts"
+import { statePath } from "../paths.ts"
 
 /** 便捷构造一条输入消息。 */
 function input(overrides: Partial<PostInput> = {}): PostInput {
@@ -33,7 +34,7 @@ function input(overrides: Partial<PostInput> = {}): PostInput {
 describe("CHANNEL_PATH / boardPath / createBoard", () => {
   test("CHANNEL_PATH 为 channels.json，boardPath 落在状态目录", () => {
     expect(CHANNEL_PATH).toBe("channels.json")
-    expect(boardPath()).toMatch(/\.local[/\\]state[/\\]oml[/\\]channels\.json$/)
+    expect(boardPath()).toBe(statePath("channels.json"))
   })
 
   test("createBoard 返回空板", () => {
